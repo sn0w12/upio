@@ -62,7 +62,7 @@ fn empty_dropzone(s: &App, k: &Kit) -> El {
         .role("button")
         .label("Add files")
         .focusable(true)
-        .on_press_tx(|_: &mut App, tx: &mut Tx| open_file(tx))
+        .on_press(|_: &mut App, tx: &mut Tx| open_file(tx))
         .on_drop_files(|s: &mut App, files, _| {
             s.drop_hover = false;
             s.add_files(files.to_vec());
@@ -116,7 +116,7 @@ fn dropzone(s: &App, k: &Kit) -> El {
         .role("button")
         .label("Add files")
         .focusable(true)
-        .on_press_tx(|_: &mut App, tx: &mut Tx| open_file(tx))
+        .on_press(|_: &mut App, tx: &mut Tx| open_file(tx))
         .on_drop_files(|s: &mut App, files, _| {
             s.drop_hover = false;
             s.add_files(files.to_vec());
@@ -489,7 +489,7 @@ fn outcome_lines(outcome: &ServiceOutcome, k: &Kit) -> El {
                         IconButton::new(&crate::ui::icons::COPY)
                             .label("Copy link")
                             .variant(IconButtonVariant::GhostMuted)
-                            .on_press_tx(move |_: &mut App, tx: &mut Tx| tx.copy(link.clone()))
+                            .on_press(move |_: &mut App, tx: &mut Tx| tx.copy(link.clone()))
                             .build(k),
                     ),
             );
