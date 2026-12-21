@@ -18,6 +18,7 @@ const BLOCKS: &[(&str, Render)] = &[
     ("services", services_table),
     ("strategies", strategies_table),
     ("service_config", service_config_reference),
+    ("service_links", service_links_table),
 ];
 
 /// Files synced by the docs command, relative to the repository root, with the
@@ -25,6 +26,7 @@ const BLOCKS: &[(&str, Render)] = &[
 pub const TARGETS: &[(&str, &[&str])] = &[
     ("README.md", &["services", "service_config"]),
     ("docs/preprocessing.md", &["strategies"]),
+    ("docs/library.md", &["service_links"]),
 ];
 
 const OPTIONAL_TOKEN_NOTE: &str = "\\* Optional. Anonymous uploads work without auth, however \
@@ -197,6 +199,33 @@ fn field_comment(field: &ServiceField) -> String {
     }
 }
 
+fn service_links_table() -> String {
+    let rows = UploaderId::ALL
+        .iter()
+        .flat_map(|id| {
+            let def = id.def();
+            if def.links.is_empty() {
+                return vec![vec![
+                    def.display_name.to_string(),
+                    "-".to_string(),
+                    "No additional links".to_string(),
+                ]];
+            }
+            def.links
+                .iter()
+                .map(|link| {
+                    vec![
+                        def.display_name.to_string(),
+                        format!("`{}`", link.label),
+                        link.description.to_string(),
+                    ]
+                })
+                .collect()
+        })
+        .collect::<Vec<_>>();
+    render_table(&["Service", "Label", "Description"], &rows)
+}
+
 fn replace_block(text: &str, block: &str, content: &str, eol: &str) -> Result<String, DocsError> {
     let begin = format!("<!-- BEGIN generated: {block} -->");
     let end = format!("<!-- END generated: {block} -->");
@@ -348,6 +377,10 @@ stale
 stale
 <!-- END generated: service_config -->
 
+<!-- BEGIN generated: service_links -->
+stale
+<!-- END generated: service_links -->
+
 Outro
 ";
 
@@ -359,6 +392,7 @@ Outro
         assert!(synced.contains(&services_table()));
         assert!(synced.contains(&strategies_table()));
         assert!(synced.contains(&service_config_reference()));
+        assert!(synced.contains(&service_links_table()));
         assert!(synced.starts_with("Intro"));
         assert!(synced.ends_with("Outro\n"));
     }

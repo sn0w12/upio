@@ -179,6 +179,19 @@ pub struct ServiceSchema {
     pub fields: &'static [ServiceField],
 }
 
+/// An extra link label a service may return alongside its canonical upload URL.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ServiceLink {
+    pub label: &'static str,
+    pub description: &'static str,
+}
+
+impl ServiceLink {
+    pub const fn new(label: &'static str, description: &'static str) -> Self {
+        Self { label, description }
+    }
+}
+
 /// The download half of a service: URL classification plus a constructor.
 ///
 /// Downloads are optional per service. A service without this descriptor is
@@ -209,6 +222,7 @@ pub struct ServiceDef {
     pub display_name: &'static str,
     pub crate_name: &'static str,
     pub fields: &'static [ServiceField],
+    pub links: &'static [ServiceLink],
     pub capabilities: UploaderCapabilities,
     pub max_file_size: FileSize,
     pub build: fn(&UploaderEndpointConfig) -> Result<BoxedUploader, BuildError>,

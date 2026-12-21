@@ -151,7 +151,7 @@ async fn upload_one(
                         item.fail(error);
                     } else {
                         item.done(bytes);
-                        item.detail = result.urls.join(", ");
+                        item.detail = output::upload_detail(&result.urls, &result.links);
                     }
                 });
             }

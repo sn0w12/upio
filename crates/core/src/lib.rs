@@ -4,6 +4,7 @@ pub mod error;
 pub mod filename;
 pub mod filesize;
 pub mod http;
+pub mod links;
 pub mod preprocess;
 pub mod service;
 pub mod types;
@@ -23,6 +24,6 @@ pub use preprocess::{
 };
 pub use service::{
     AuthRequirement, BuildError, DownloadDef, EndpointField, FieldRole, ServiceDef, ServiceField,
-    ServiceSchema,
+    ServiceLink, ServiceSchema,
 };
 pub use types::*;

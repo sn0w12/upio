@@ -1,7 +1,14 @@
 use std::io::Write;
+use std::sync::{Mutex, MutexGuard};
 
 use upio_config::{Config, ConfigKey, EndpointField, ServiceField, ServiceSchema, Settings};
 use upio_core::preprocess::{PreprocessConfig, PreprocessRule, PreprocessStrategy};
+
+static ENV_LOCK: Mutex<()> = Mutex::new(());
+
+fn env_lock() -> MutexGuard<'static, ()> {
+    ENV_LOCK.lock().unwrap_or_else(|poison| poison.into_inner())
+}
 
 fn schemas() -> Vec<ServiceSchema> {
     const BUNKR: &[ServiceField] = &[
@@ -300,6 +307,7 @@ fn preprocess_mut_seeds_the_override_from_global() {
 
 #[test]
 fn settings_extract_keeps_preprocess_layers() {
+    let _guard = env_lock();
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("config.toml");
     std::fs::write(
@@ -381,6 +389,7 @@ fn config_key_parse_display_roundtrip() {
 
 #[test]
 fn settings_missing_file_yields_defaults() {
+    let _guard = env_lock();
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("nope.toml");
 
@@ -393,6 +402,7 @@ fn settings_missing_file_yields_defaults() {
 
 #[test]
 fn settings_layers_file_then_env_then_override() {
+    let _guard = env_lock();
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("config.toml");
     std::fs::write(&path, "[bunkr]\ntoken = \"from-file\"\n").unwrap();
@@ -423,6 +433,7 @@ fn settings_layers_file_then_env_then_override() {
 
 #[test]
 fn settings_env_keeps_underscores_in_key_names() {
+    let _guard = env_lock();
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("nope.toml");
 
@@ -504,6 +515,7 @@ fn redacted_masks_service_secrets_only() {
 
 #[test]
 fn settings_extract_inner() {
+    let _guard = env_lock();
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("config.toml");
     std::fs::write(&path, "[bunkr]\ntoken = \"abc\"\n").unwrap();

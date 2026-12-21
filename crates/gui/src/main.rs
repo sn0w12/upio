@@ -11,7 +11,7 @@ use std::path::PathBuf;
 
 use rune::{App, AppSpec, Cx, El};
 use upio::registry::UploaderId;
-use upio::EndpointField;
+use upio::{EndpointField, UploadLink};
 use upio_config::ConfigKey;
 
 use crate::app::{
@@ -100,6 +100,7 @@ fn queue(s: &mut State) {
         state,
         progress: None,
         urls: Vec::new(),
+        links: Vec::new(),
         error: None,
     };
 
@@ -109,7 +110,9 @@ fn queue(s: &mut State) {
         .map(|id| outcome(id, OutcomeState::Done))
         .collect();
     for item in &mut first {
-        item.urls = vec![format!("https://example.test/{}", item.service.name())];
+        let url = format!("https://example.test/{}", item.service.name());
+        item.urls = vec![url.clone()];
+        item.links = vec![UploadLink::new("direct", format!("{url}/direct"))];
     }
     let mut second: Vec<ServiceOutcome> = services
         .iter()

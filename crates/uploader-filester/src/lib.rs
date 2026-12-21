@@ -1,10 +1,14 @@
 use async_trait::async_trait;
 use reqwest::Client;
 use serde::Deserialize;
+use serde_json::Value;
 use upio_core::error::UploadError;
 use upio_core::filesize::FileSize;
 use upio_core::http::{map_reqwest_error, parse_json_response, tracked_file_part};
-use upio_core::service::{BuildError, DownloadDef, EndpointField, ServiceDef, ServiceField};
+use upio_core::links::THUMBNAIL;
+use upio_core::service::{
+    BuildError, DownloadDef, EndpointField, ServiceDef, ServiceField, ServiceLink,
+};
 use upio_core::types::{
     BoxedUploader, UploadResult, Uploader, UploaderCapabilities, UploaderEndpointConfig,
 };
@@ -16,12 +20,65 @@ mod download;
 pub use download::FilesterDownloader;
 
 #[derive(Deserialize)]
-#[allow(dead_code)]
 struct FilesterResponse {
     success: bool,
     message: String,
     slug: String,
-    file_id: i32,
+    url: Option<String>,
+    thumbnail_url: Option<String>,
+}
+
+fn absolute_url(value: String) -> Option<String> {
+    let value = value.trim();
+    if value.is_empty() {
+        return None;
+    }
+    if value.starts_with("http://") || value.starts_with("https://") {
+        return Some(value.to_string());
+    }
+    if value.starts_with('/') {
+        return Some(format!("https://filester.me{value}"));
+    }
+    Some(format!("https://filester.me/{value}"))
+}
+
+fn parse_upload_response(
+    raw_response: Value,
+    status_code: u16,
+) -> Result<UploadResult, UploadError> {
+    let parsed: FilesterResponse =
+        serde_json::from_value(raw_response.clone()).map_err(|error| UploadError {
+            message: format!("invalid Filester response: {error}"),
+            status_code: Some(status_code),
+        })?;
+
+    if !parsed.success {
+        return Err(UploadError {
+            message: format!(
+                "Filester returned unsuccessful response: {}",
+                parsed.message
+            ),
+            status_code: Some(status_code),
+        });
+    }
+
+    let canonical = parsed
+        .url
+        .filter(|url| !url.trim().is_empty())
+        .or_else(|| {
+            let slug = parsed.slug.trim();
+            (!slug.is_empty()).then(|| format!("https://filester.me/d/{slug}"))
+        })
+        .ok_or_else(|| UploadError {
+            message: "filester response did not include a file URL".to_string(),
+            status_code: Some(status_code),
+        })?;
+
+    let mut result = UploadResult::new(canonical).with_raw_response(raw_response);
+    if let Some(thumbnail) = parsed.thumbnail_url.and_then(absolute_url) {
+        result = result.with_link(THUMBNAIL, thumbnail);
+    }
+    Ok(result)
 }
 
 #[derive(Deserialize)]
@@ -205,35 +262,7 @@ impl Uploader for FilesterUploader {
 
         let response = req.send().await.map_err(map_reqwest_error)?;
         let (status_code, raw_response) = parse_json_response(response).await?;
-
-        let parsed: FilesterResponse =
-            serde_json::from_value(raw_response.clone()).map_err(|e| UploadError {
-                message: format!("invalid Filester response: {}", e),
-                status_code: Some(status_code),
-            })?;
-
-        if !parsed.success {
-            return Err(UploadError {
-                message: format!(
-                    "Filester returned unsuccessful response: {}",
-                    parsed.message
-                ),
-                status_code: Some(status_code),
-            });
-        }
-
-        if parsed.slug.trim().is_empty() {
-            return Err(UploadError {
-                message: "filester response did not include a file slug".to_string(),
-                status_code: Some(status_code),
-            });
-        }
-
-        let urls = vec![format!("https://filester.me/d/{}", parsed.slug)];
-        Ok(UploadResult {
-            urls,
-            raw_response: Some(raw_response),
-        })
+        parse_upload_response(raw_response, status_code)
     }
 
     async fn get_or_create_folder(
@@ -300,11 +329,17 @@ const FIELDS: &[ServiceField] = &[
     ),
 ];
 
+const LINKS: &[ServiceLink] = &[ServiceLink::new(
+    THUMBNAIL,
+    "Thumbnail image for the uploaded file",
+)];
+
 pub static FILESTER_SERVICE: ServiceDef = ServiceDef {
     name: FilesterUploader::NAME,
     display_name: "Filester.me",
     crate_name: env!("CARGO_PKG_NAME"),
     fields: FIELDS,
+    links: LINKS,
     capabilities: FilesterUploader::CAPABILITIES,
     max_file_size: FilesterUploader::MAX_FILE_SIZE,
     build,
@@ -316,4 +351,43 @@ fn build(config: &UploaderEndpointConfig) -> Result<BoxedUploader, BuildError> {
         Some(token) => FilesterUploader::with_token(token),
         None => FilesterUploader::new(),
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use upio_core::types::UploadLink;
+
+    #[test]
+    fn upload_response_uses_returned_url_and_thumbnail() {
+        let json = serde_json::json!({
+            "success": true,
+            "message": "File uploaded successfully",
+            "slug": "aBcDeFg",
+            "url": "https://filester.me/d/aBcDeFg",
+            "file_id": 12345,
+            "thumbnail_url": "/t/thumb-uuid"
+        });
+        let result = parse_upload_response(json, 200).unwrap();
+        assert_eq!(result.urls, vec!["https://filester.me/d/aBcDeFg"]);
+        assert_eq!(
+            result.links,
+            vec![UploadLink::new(
+                "thumbnail",
+                "https://filester.me/t/thumb-uuid"
+            )]
+        );
+    }
+
+    #[test]
+    fn upload_response_falls_back_to_slug_when_url_is_missing() {
+        let json = serde_json::json!({
+            "success": true,
+            "message": "File uploaded successfully",
+            "slug": "aBcDeFg"
+        });
+        let result = parse_upload_response(json, 200).unwrap();
+        assert_eq!(result.urls, vec!["https://filester.me/d/aBcDeFg"]);
+        assert!(result.links.is_empty());
+    }
 }

@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use upio::preprocess::tools::Tool;
 use upio::preprocess::{PreprocessConfig, PreprocessRule, PreprocessStrategy};
 use upio::registry::{service_schemas, UploaderId};
+use upio::UploadLink;
 use upio_config::{Config, ConfigKey};
 
 use crate::theme::{kit, ThemeMode};
@@ -66,6 +67,7 @@ pub struct ServiceOutcome {
     pub state: OutcomeState,
     pub progress: Option<(u64, u64)>,
     pub urls: Vec<String>,
+    pub links: Vec<UploadLink>,
     pub error: Option<String>,
 }
 
@@ -76,6 +78,7 @@ impl ServiceOutcome {
             state: OutcomeState::Waiting,
             progress: None,
             urls: Vec::new(),
+            links: Vec::new(),
             error: None,
         }
     }
@@ -531,12 +534,14 @@ impl App {
         item: u64,
         service: UploaderId,
         urls: Vec<String>,
+        links: Vec<UploadLink>,
         error: Option<String>,
         cancelled: bool,
     ) {
         if let Some(outcome) = outcome_mut(&mut self.queue, item, service) {
             outcome.progress = None;
             outcome.urls = urls;
+            outcome.links = links;
             outcome.error = error;
             outcome.state = if cancelled {
                 OutcomeState::Cancelled

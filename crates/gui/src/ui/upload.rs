@@ -444,7 +444,7 @@ fn outcome_lines(outcome: &ServiceOutcome, k: &Kit) -> El {
         slot
     };
 
-    let line = |first: bool, k: &Kit| {
+    let line = |label: &str, first: bool, k: &Kit| {
         row()
             .w_full()
             .pl(10.0)
@@ -453,14 +453,10 @@ fn outcome_lines(outcome: &ServiceOutcome, k: &Kit) -> El {
             .center_y()
             .child(slot(first))
             .child(
-                text(if first {
-                    outcome.service.def().display_name.to_string()
-                } else {
-                    String::new()
-                })
-                .font(k.ty.caption())
-                .color(k.c.text_muted)
-                .w(86.0),
+                text(label.to_string())
+                    .font(k.ty.caption())
+                    .color(k.c.text_muted)
+                    .w(86.0),
             )
             .child(spacer())
     };
@@ -473,44 +469,58 @@ fn outcome_lines(outcome: &ServiceOutcome, k: &Kit) -> El {
         .gap(2.0);
 
     if matches!(outcome.state, OutcomeState::Done) {
-        for (index, url) in outcome.urls.iter().enumerate() {
-            let link = url.clone();
-            lines = lines.child(
-                line(index == 0, k)
-                    .child(
-                        text(url.clone())
-                            .font(k.ty.caption())
-                            .color(k.c.text_muted)
-                            .selectable(true)
-                            .max_w(440.0)
-                            .truncate(),
-                    )
-                    .child(
-                        IconButton::new(&crate::ui::icons::COPY)
-                            .label("Copy link")
-                            .variant(IconButtonVariant::GhostMuted)
-                            .on_press(move |_: &mut App, tx: &mut Tx| tx.copy(link.clone()))
-                            .build(k),
-                    ),
-            );
+        let mut first = true;
+        for url in &outcome.urls {
+            let label = if first {
+                outcome.service.def().display_name
+            } else {
+                ""
+            };
+            lines = lines.child(url_line(line(label, first, k), url.clone(), k));
+            first = false;
+        }
+        for link in &outcome.links {
+            lines = lines.child(url_line(line(&link.label, false, k), link.url.clone(), k));
         }
         if outcome.urls.is_empty() {
-            lines = lines.child(line(true, k).child(state_text(k)));
+            lines =
+                lines.child(line(outcome.service.def().display_name, true, k).child(state_text(k)));
         }
     } else if let Some(error) = &outcome.error {
         lines = lines.child(
-            line(true, k).help(error.clone()).child(
-                text(error.clone())
-                    .font(k.ty.caption())
-                    .color(k.c.danger.fg)
-                    .max_w(520.0)
-                    .truncate(),
-            ),
+            line(outcome.service.def().display_name, true, k)
+                .help(error.clone())
+                .child(
+                    text(error.clone())
+                        .font(k.ty.caption())
+                        .color(k.c.danger.fg)
+                        .max_w(520.0)
+                        .truncate(),
+                ),
         );
     } else {
-        lines = lines.child(line(true, k).child(state_text(k)));
+        lines = lines.child(line(outcome.service.def().display_name, true, k).child(state_text(k)));
     }
     lines
+}
+
+fn url_line(row: El, url: String, k: &Kit) -> El {
+    let copy = url.clone();
+    row.child(
+        text(url)
+            .font(k.ty.caption())
+            .color(k.c.text_muted)
+            .selectable(true)
+            .max_w(440.0)
+            .truncate(),
+    )
+    .child(
+        IconButton::new(&crate::ui::icons::COPY)
+            .label("Copy link")
+            .variant(IconButtonVariant::GhostMuted)
+            .on_press(move |_: &mut App, tx: &mut Tx| tx.copy(copy.clone()))
+            .build(k),
+    )
 }
 
 fn outcome_dots(item: &QueueItem, k: &Kit) -> El {

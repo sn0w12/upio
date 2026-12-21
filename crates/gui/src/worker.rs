@@ -151,6 +151,7 @@ async fn run_upload(
                             item,
                             service,
                             Vec::new(),
+                            Vec::new(),
                             Some("cancelled".to_string()),
                             true,
                         );
@@ -174,7 +175,14 @@ async fn run_upload(
                         let message = error.to_string();
                         let handle = handle.clone();
                         handle.update(move |app, _| {
-                            app.service_done(item, service, Vec::new(), Some(message), false)
+                            app.service_done(
+                                item,
+                                service,
+                                Vec::new(),
+                                Vec::new(),
+                                Some(message),
+                                false,
+                            )
                         });
                         continue;
                     }
@@ -187,6 +195,7 @@ async fn run_upload(
                         app.service_done(
                             item,
                             service,
+                            Vec::new(),
                             Vec::new(),
                             Some("cancelled".to_string()),
                             true,
@@ -217,7 +226,14 @@ async fn run_upload(
 
                 let handle = handle.clone();
                 handle.update(move |app, _| {
-                    app.service_done(item, service, result.urls, result.error, false)
+                    app.service_done(
+                        item,
+                        service,
+                        result.urls,
+                        result.links,
+                        result.error,
+                        false,
+                    )
                 });
             }
 

@@ -20,7 +20,10 @@ use serde_json::Value;
 use upio_core::error::UploadError;
 use upio_core::filesize::FileSize;
 use upio_core::http::{map_io_error, map_reqwest_error};
-use upio_core::service::{BuildError, DownloadDef, EndpointField, ServiceDef, ServiceField};
+use upio_core::links::{DIRECT, THUMBNAIL};
+use upio_core::service::{
+    BuildError, DownloadDef, EndpointField, ServiceDef, ServiceField, ServiceLink,
+};
 use upio_core::types::{
     BoxedUploader, UploadResult, Uploader, UploaderCapabilities, UploaderEndpointConfig,
 };
@@ -44,6 +47,24 @@ const DEFAULT_LIST_TITLE: &str = "Pixeldrain List";
 #[derive(Deserialize)]
 struct UploadInfo {
     id: Option<String>,
+    thumbnail_href: Option<String>,
+}
+
+fn api_href(href: &str) -> Option<String> {
+    let href = href.trim();
+    if href.is_empty() {
+        return None;
+    }
+    if href.starts_with("http://") || href.starts_with("https://") {
+        return Some(href.to_string());
+    }
+    if href.starts_with("/api/") {
+        return Some(format!("{BASE_URL}{href}"));
+    }
+    if href.starts_with('/') {
+        return Some(format!("{BASE_URL}/api{href}"));
+    }
+    Some(format!("{BASE_URL}/api/{href}"))
 }
 
 #[derive(Deserialize)]
@@ -393,10 +414,13 @@ impl Uploader for PixeldrainUploader {
             self.attach_to_list(&api_key, folder, &file_id).await?;
         }
 
-        Ok(UploadResult {
-            urls: vec![viewer_url(&file_id)],
-            raw_response: Some(value),
-        })
+        let mut result = UploadResult::new(viewer_url(&file_id))
+            .with_link(DIRECT, format!("{FILE_API}/{file_id}"))
+            .with_raw_response(value);
+        if let Some(thumbnail) = info.thumbnail_href.and_then(|href| api_href(&href)) {
+            result = result.with_link(THUMBNAIL, thumbnail);
+        }
+        Ok(result)
     }
 
     async fn get_or_create_folder(
@@ -515,11 +539,17 @@ const FIELDS: &[ServiceField] = &[
     ),
 ];
 
+const LINKS: &[ServiceLink] = &[
+    ServiceLink::new(DIRECT, "Direct file download URL"),
+    ServiceLink::new(THUMBNAIL, "Thumbnail image for media files when available"),
+];
+
 pub static PIXELDRAIN_SERVICE: ServiceDef = ServiceDef {
     name: PixeldrainUploader::NAME,
     display_name: "Pixeldrain",
     crate_name: env!("CARGO_PKG_NAME"),
     fields: FIELDS,
+    links: LINKS,
     capabilities: PixeldrainUploader::CAPABILITIES,
     max_file_size: PixeldrainUploader::MAX_FILE_SIZE,
     build,
@@ -538,6 +568,7 @@ fn build(config: &UploaderEndpointConfig) -> Result<BoxedUploader, BuildError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use upio_core::types::UploadLink;
 
     #[test]
     fn every_file_kind_is_accepted() {
@@ -608,5 +639,47 @@ mod tests {
     #[test]
     fn viewer_urls_point_at_the_file_page() {
         assert_eq!(viewer_url("abc123"), "https://pixeldrain.com/u/abc123");
+    }
+
+    #[test]
+    fn direct_urls_point_at_the_file_api() {
+        let result = UploadResult::new(viewer_url("abc123"))
+            .with_link("direct", format!("{FILE_API}/abc123"));
+        assert_eq!(result.urls, vec!["https://pixeldrain.com/u/abc123"]);
+        assert_eq!(
+            result.links,
+            vec![UploadLink::new(
+                "direct",
+                "https://pixeldrain.com/api/file/abc123"
+            )]
+        );
+    }
+
+    #[test]
+    fn upload_response_includes_thumbnail_when_present() {
+        let info: UploadInfo = serde_json::from_value(serde_json::json!({
+            "success": true,
+            "id": "abc123",
+            "name": "clip.mp4",
+            "thumbnail_href": "/file/abc123/thumbnail"
+        }))
+        .unwrap();
+        let file_id = info.id.unwrap();
+        let mut result = UploadResult::new(viewer_url(&file_id))
+            .with_link("direct", format!("{FILE_API}/{file_id}"));
+        if let Some(thumbnail) = info.thumbnail_href.and_then(|href| api_href(&href)) {
+            result = result.with_link("thumbnail", thumbnail);
+        }
+        assert_eq!(result.urls, vec!["https://pixeldrain.com/u/abc123"]);
+        assert_eq!(
+            result.links,
+            vec![
+                UploadLink::new("direct", "https://pixeldrain.com/api/file/abc123"),
+                UploadLink::new(
+                    "thumbnail",
+                    "https://pixeldrain.com/api/file/abc123/thumbnail"
+                ),
+            ]
+        );
     }
 }

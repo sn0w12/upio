@@ -180,6 +180,32 @@ fn field_schema_matches_builder_validation() {
 }
 
 #[test]
+fn service_link_metadata_is_complete() {
+    for id in UploaderId::ALL {
+        let mut labels = std::collections::HashSet::new();
+        for link in id.links() {
+            assert!(
+                !link.label.is_empty(),
+                "{} has an empty link label",
+                id.name()
+            );
+            assert!(
+                !link.description.is_empty(),
+                "{} link '{}' has no description",
+                id.name(),
+                link.label
+            );
+            assert!(
+                labels.insert(link.label),
+                "{} lists link '{}' more than once",
+                id.name(),
+                link.label
+            );
+        }
+    }
+}
+
+#[test]
 fn build_bunkr_without_token_fails() {
     let id = UploaderId::from_name("bunkr").unwrap();
     let config = UploaderEndpointConfig::default();

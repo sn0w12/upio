@@ -26,12 +26,15 @@ use tokio::sync::RwLock;
 use upio_core::error::UploadError;
 use upio_core::filesize::FileSize;
 use upio_core::http::{map_reqwest_error, tracked_file_part};
-use upio_core::service::{BuildError, DownloadDef, EndpointField, ServiceDef, ServiceField};
+use upio_core::links::{DIRECT, MEDIUM, ORIGINAL, THUMBNAIL};
+use upio_core::service::{
+    BuildError, DownloadDef, EndpointField, ServiceDef, ServiceField, ServiceLink,
+};
 use upio_core::types::{
-    BoxedUploader, UploadResult, Uploader, UploaderCapabilities, UploaderEndpointConfig,
+    BoxedUploader, UploadLink, UploadResult, Uploader, UploaderCapabilities, UploaderEndpointConfig,
 };
 
-use login::{Credentials, Session, XSRF_HEADER};
+use login::{Credentials, Session, BASE_URL, XSRF_HEADER};
 
 /// `reqwest` multipart forms are consumed by `RequestBuilder`, so the 401 retry
 /// has to rebuild the body rather than hand the same one over twice.
@@ -62,12 +65,111 @@ const ALBUMS_PER_PAGE: &str = "500";
 
 #[derive(Deserialize)]
 struct UploadImage {
+    encoded_id: Option<String>,
+    id: Option<Value>,
+    original_url: Option<String>,
+    medium_url: Option<String>,
     thumb_url: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct UploadEmbed {
+    direct: Option<String>,
+    medium: Option<String>,
+    thumb: Option<String>,
 }
 
 #[derive(Deserialize)]
 struct UploadResponse {
     image: Option<UploadImage>,
+    embed: Option<UploadEmbed>,
+}
+
+fn non_empty(value: Option<String>) -> Option<String> {
+    value.filter(|url| !url.trim().is_empty())
+}
+
+fn image_id(image: &UploadImage) -> Option<String> {
+    if let Some(encoded) = image
+        .encoded_id
+        .as_deref()
+        .filter(|id| !id.trim().is_empty())
+    {
+        return Some(encoded.to_string());
+    }
+    image.id.as_ref().and_then(|id| {
+        id.as_str()
+            .map(str::to_string)
+            .or_else(|| id.as_u64().map(|id| id.to_string()))
+    })
+}
+
+fn push_link(links: &mut Vec<UploadLink>, canonical: &str, label: &str, url: Option<String>) {
+    let Some(url) = non_empty(url) else {
+        return;
+    };
+    if url == canonical || links.iter().any(|link| link.url == url) {
+        return;
+    }
+    links.push(UploadLink::new(label, url));
+}
+
+fn parse_upload_response(json: Value, status_code: u16) -> Result<UploadResult, UploadError> {
+    let parsed: UploadResponse =
+        serde_json::from_value(json.clone()).map_err(|error| UploadError {
+            message: format!("unreadable goonbox upload response: {error}"),
+            status_code: Some(status_code),
+        })?;
+
+    let image = parsed.image.as_ref();
+    let embed = parsed.embed.as_ref();
+    let original = image.and_then(|image| non_empty(image.original_url.clone()));
+    let medium = image.and_then(|image| non_empty(image.medium_url.clone()));
+    let thumb = image.and_then(|image| non_empty(image.thumb_url.clone()));
+    let page = image
+        .and_then(image_id)
+        .map(|id| format!("{BASE_URL}/img/{id}"));
+
+    let canonical = page
+        .or_else(|| original.clone())
+        .or_else(|| medium.clone())
+        .or_else(|| thumb.clone())
+        .or_else(|| embed.and_then(|embed| non_empty(embed.direct.clone())))
+        .or_else(|| embed.and_then(|embed| non_empty(embed.medium.clone())))
+        .or_else(|| embed.and_then(|embed| non_empty(embed.thumb.clone())))
+        .ok_or_else(|| UploadError {
+            message: "goonbox stored the image but returned no URL".to_string(),
+            status_code: Some(status_code),
+        })?;
+
+    let mut links = Vec::new();
+    push_link(&mut links, &canonical, ORIGINAL, original);
+    push_link(&mut links, &canonical, MEDIUM, medium);
+    push_link(&mut links, &canonical, THUMBNAIL, thumb);
+    if let Some(embed) = embed {
+        push_link(
+            &mut links,
+            &canonical,
+            DIRECT,
+            non_empty(embed.direct.clone()),
+        );
+        push_link(
+            &mut links,
+            &canonical,
+            MEDIUM,
+            non_empty(embed.medium.clone()),
+        );
+        push_link(
+            &mut links,
+            &canonical,
+            THUMBNAIL,
+            non_empty(embed.thumb.clone()),
+        );
+    }
+
+    Ok(UploadResult::new(canonical)
+        .with_links(links)
+        .with_raw_response(json))
 }
 
 #[derive(Deserialize, Clone)]
@@ -211,25 +313,7 @@ impl Uploader for GoonboxUploader {
             ));
         }
 
-        let parsed: UploadResponse =
-            serde_json::from_value(json.clone()).map_err(|e| UploadError {
-                message: format!("unreadable goonbox upload response: {e}"),
-                status_code: Some(status_code),
-            })?;
-
-        let url = parsed
-            .image
-            .and_then(|image| image.thumb_url)
-            .filter(|url| !url.trim().is_empty())
-            .ok_or_else(|| UploadError {
-                message: "goonbox stored the image but returned no URL".to_string(),
-                status_code: Some(status_code),
-            })?;
-
-        Ok(UploadResult {
-            urls: vec![url],
-            raw_response: Some(json),
-        })
+        parse_upload_response(json, status_code)
     }
 
     async fn get_or_create_folder(
@@ -447,11 +531,22 @@ const FIELDS: &[ServiceField] = &[
     ),
 ];
 
+const LINKS: &[ServiceLink] = &[
+    ServiceLink::new(ORIGINAL, "Full-resolution original image"),
+    ServiceLink::new(MEDIUM, "Medium-sized image version"),
+    ServiceLink::new(THUMBNAIL, "Thumbnail image"),
+    ServiceLink::new(
+        DIRECT,
+        "Direct original image link from the embed payload when present",
+    ),
+];
+
 pub static GOONBOX_SERVICE: ServiceDef = ServiceDef {
     name: GoonboxUploader::NAME,
     display_name: "GoonBox",
     crate_name: env!("CARGO_PKG_NAME"),
     fields: FIELDS,
+    links: LINKS,
     capabilities: GoonboxUploader::CAPABILITIES,
     max_file_size: GoonboxUploader::MAX_FILE_SIZE,
     build,
@@ -497,5 +592,47 @@ mod tests {
 
         let blank = error_from_value(&serde_json::json!({}), 500, "fallback");
         assert_eq!(blank.message, "fallback");
+    }
+
+    #[test]
+    fn upload_response_returns_page_and_image_versions() {
+        let json = serde_json::json!({
+            "image": {
+                "encoded_id": "abc123",
+                "original_url": "https://cdn.test/original.png",
+                "medium_url": "https://cdn.test/medium.png",
+                "thumb_url": "https://cdn.test/thumb.png"
+            }
+        });
+        let result = parse_upload_response(json, 201).unwrap();
+        assert_eq!(result.urls, vec!["https://goonbox.cr/img/abc123"]);
+        assert_eq!(
+            result.links,
+            vec![
+                UploadLink::new("original", "https://cdn.test/original.png"),
+                UploadLink::new("medium", "https://cdn.test/medium.png"),
+                UploadLink::new("thumbnail", "https://cdn.test/thumb.png"),
+            ]
+        );
+    }
+
+    #[test]
+    fn upload_response_prefers_embed_direct_when_image_urls_are_missing() {
+        let json = serde_json::json!({
+            "image": { "id": 42 },
+            "embed": {
+                "direct": "https://cdn.test/direct.png",
+                "thumb": "https://cdn.test/thumb.png"
+            }
+        });
+        let result = parse_upload_response(json, 201).unwrap();
+        assert_eq!(result.urls, vec!["https://goonbox.cr/img/42"]);
+        assert_eq!(
+            result.links,
+            vec![
+                UploadLink::new("direct", "https://cdn.test/direct.png"),
+                UploadLink::new("thumbnail", "https://cdn.test/thumb.png"),
+            ]
+        );
     }
 }

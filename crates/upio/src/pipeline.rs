@@ -18,6 +18,9 @@
 //!     Uploader, UploaderCapabilities, UploaderEndpointConfig, UploadError, UploadResult,
 //! };
 //!
+//! // `UploadResult::new` sets the canonical URL; providers can attach extra
+//! // versions with `.with_link("1080p", url)`.
+//!
 //! struct Echo;
 //!
 //! #[async_trait]
@@ -28,7 +31,7 @@
 //!         _config: &UploaderEndpointConfig,
 //!         _progress: Option<upio::http::UploadProgress>,
 //!     ) -> Result<UploadResult, UploadError> {
-//!         Ok(UploadResult { urls: vec![file_path.to_string()], raw_response: None })
+//!         Ok(UploadResult::new(file_path))
 //!     }
 //!     fn name(&self) -> &str { "echo" }
 //!     fn capabilities(&self) -> UploaderCapabilities { UploaderCapabilities::any() }
@@ -45,17 +48,79 @@
 
 use futures::stream::{self, StreamExt};
 use upio_core::preprocess;
-use upio_core::types::{Uploader, UploaderEndpointConfig};
+use upio_core::types::{UploadLink, UploadResult, Uploader, UploaderEndpointConfig};
 
 /// Outcome of uploading one source file through the pipeline.
 #[derive(Debug)]
 pub struct FileResult {
     /// Original source file path.
     pub file: String,
-    /// URLs the file was uploaded to (one per successfully uploaded part).
+    /// The canonical URLs the file was uploaded to, one per successfully
+    /// uploaded part.
     pub urls: Vec<String>,
+    /// Additional links returned for the uploaded parts, flattened across all
+    /// parts for compatibility. Use [`FileResult::uploads`] to keep links
+    /// associated with their part.
+    pub links: Vec<UploadLink>,
+    /// One result per successfully uploaded part, preserving each part's
+    /// canonical URLs and additional links together.
+    pub uploads: Vec<UploadResult>,
     /// If set, at least one part of the file failed to upload.
     pub error: Option<String>,
+}
+
+impl FileResult {
+    /// The first extra link with `label` across all parts.
+    pub fn link(&self, label: &str) -> Option<&str> {
+        self.links
+            .iter()
+            .find(|link| link.label == label)
+            .map(|link| link.url.as_str())
+    }
+
+    /// The first extra link with `label`, falling back to the first canonical
+    /// URL.
+    pub fn preferred_url(&self, label: &str) -> Option<&str> {
+        self.link(label)
+            .or_else(|| self.urls.first().map(String::as_str))
+    }
+
+    /// One URL per uploaded part: each part's matching link when present,
+    /// otherwise that part's canonical URLs.
+    pub fn preferred_urls(&self, label: &str) -> Vec<&str> {
+        if self.uploads.is_empty() {
+            let matched = self
+                .links
+                .iter()
+                .filter(|link| link.label == label)
+                .map(|link| link.url.as_str())
+                .collect::<Vec<_>>();
+            if !matched.is_empty() {
+                return matched;
+            }
+            return self.urls.iter().map(String::as_str).collect();
+        }
+        self.uploads
+            .iter()
+            .flat_map(|upload| {
+                let matched = upload
+                    .links
+                    .iter()
+                    .filter(|link| link.label == label)
+                    .map(|link| link.url.as_str())
+                    .collect::<Vec<_>>();
+                if matched.is_empty() {
+                    upload.urls.iter().map(String::as_str).collect()
+                } else {
+                    matched
+                }
+            })
+            .collect()
+    }
+}
+
+fn has_urls(result: &UploadResult) -> bool {
+    !result.urls.is_empty() && result.urls.iter().all(|url| !url.trim().is_empty())
 }
 
 /// Upload a single file through an uploader, applying the endpoint's
@@ -84,6 +149,8 @@ pub async fn upload_file_with_progress(
         return FileResult {
             file: file.to_owned(),
             urls: Vec::new(),
+            links: Vec::new(),
+            uploads: Vec::new(),
             error: Some(format!("init failed: {}", e)),
         };
     }
@@ -97,19 +164,29 @@ pub async fn upload_file_with_progress(
             .upload_file_with_progress(file, config, progress)
             .await
         {
-            Ok(res) if res.urls.is_empty() => FileResult {
+            Ok(res) if !has_urls(&res) => FileResult {
                 file: file.to_string(),
                 urls: vec![],
+                links: vec![],
+                uploads: vec![],
                 error: Some("upload succeeded but the service returned no URL".to_string()),
             },
-            Ok(res) => FileResult {
-                file: file.to_string(),
-                urls: res.urls,
-                error: None,
-            },
+            Ok(res) => {
+                let urls = res.urls.clone();
+                let links = res.links.clone();
+                FileResult {
+                    file: file.to_string(),
+                    urls,
+                    links,
+                    uploads: vec![res],
+                    error: None,
+                }
+            }
             Err(e) => FileResult {
                 file: file.to_string(),
                 urls: vec![],
+                links: vec![],
+                uploads: vec![],
                 error: Some(e.to_string()),
             },
         };
@@ -120,6 +197,8 @@ pub async fn upload_file_with_progress(
     {
         Ok(prepared) => {
             let mut urls = Vec::new();
+            let mut links = Vec::new();
+            let mut uploads = Vec::new();
             let mut failures = Vec::new();
 
             for part in &prepared.files {
@@ -127,13 +206,17 @@ pub async fn upload_file_with_progress(
                     .upload_file_with_progress(&part.to_string_lossy(), config, progress.clone())
                     .await
                 {
-                    Ok(res) if res.urls.is_empty() => {
+                    Ok(res) if !has_urls(&res) => {
                         failures.push(format!(
                             "{}: upload succeeded but the service returned no URL",
                             part.display()
                         ));
                     }
-                    Ok(res) => urls.extend(res.urls),
+                    Ok(res) => {
+                        urls.extend(res.urls.iter().cloned());
+                        links.extend(res.links.iter().cloned());
+                        uploads.push(res);
+                    }
                     Err(e) => failures.push(format!("{}: {}", part.display(), e)),
                 }
             }
@@ -152,12 +235,16 @@ pub async fn upload_file_with_progress(
                 FileResult {
                     file: file.to_string(),
                     urls,
+                    links,
+                    uploads,
                     error: None,
                 }
             } else {
                 FileResult {
                     file: file.to_string(),
                     urls,
+                    links,
+                    uploads,
                     error: Some(errors.join("; ")),
                 }
             }
@@ -165,6 +252,8 @@ pub async fn upload_file_with_progress(
         Err(e) => FileResult {
             file: file.to_string(),
             urls: vec![],
+            links: vec![],
+            uploads: vec![],
             error: Some(format!("preprocess failed: {}", e)),
         },
     }

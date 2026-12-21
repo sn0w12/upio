@@ -5,8 +5,19 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use upio::filesize::FileSize;
+use upio::UploadLink;
 
 use crate::style::{self, Screen, Tone};
+
+pub fn upload_detail(urls: &[String], links: &[UploadLink]) -> String {
+    let mut parts = urls.to_vec();
+    parts.extend(
+        links
+            .iter()
+            .map(|link| format!("{}: {}", link.label, link.url)),
+    );
+    parts.join(" · ")
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Outcome {
@@ -1298,5 +1309,18 @@ mod tests {
         assert!(lines.contains("1 downloaded"));
         assert!(lines.contains("1 skipped"));
         assert!(lines.contains("400.0 MB"));
+    }
+
+    #[test]
+    fn upload_detail_lists_canonical_and_extra_links() {
+        let urls = vec!["https://example.test/u/1".to_string()];
+        let links = vec![
+            upio::UploadLink::new("1080p", "https://example.test/1080.mp4"),
+            upio::UploadLink::new("direct", "https://example.test/api/file/1"),
+        ];
+        assert_eq!(
+            upload_detail(&urls, &links),
+            "https://example.test/u/1 · 1080p: https://example.test/1080.mp4 · direct: https://example.test/api/file/1"
+        );
     }
 }

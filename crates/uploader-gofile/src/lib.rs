@@ -322,10 +322,7 @@ impl Uploader for GoFileUploader {
                 status_code: None,
             })?;
 
-        Ok(UploadResult {
-            urls: vec![url],
-            raw_response: Some(response),
-        })
+        Ok(UploadResult::new(url).with_raw_response(response))
     }
 
     async fn get_or_create_folder(
@@ -407,6 +404,7 @@ pub static GOFILE_SERVICE: ServiceDef = ServiceDef {
     display_name: "GoFile.io",
     crate_name: env!("CARGO_PKG_NAME"),
     fields: FIELDS,
+    links: &[],
     capabilities: GoFileUploader::CAPABILITIES,
     max_file_size: GoFileUploader::MAX_FILE_SIZE,
     build,

@@ -704,10 +704,7 @@ impl Uploader for BunkrUploader {
         let url = self
             .upload_file_inner(file_path, config.folder_id.as_deref(), progress.as_ref())
             .await?;
-        Ok(UploadResult {
-            urls: vec![url],
-            raw_response: None,
-        })
+        Ok(UploadResult::new(url))
     }
 
     async fn get_or_create_folder(
@@ -772,6 +769,7 @@ pub static BUNKR_SERVICE: ServiceDef = ServiceDef {
     display_name: "Bunkr.cr",
     crate_name: env!("CARGO_PKG_NAME"),
     fields: FIELDS,
+    links: &[],
     capabilities: BunkrUploader::CAPABILITIES,
     max_file_size: BunkrUploader::MAX_FILE_SIZE,
     build,

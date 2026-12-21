@@ -135,14 +135,80 @@ impl UploaderCapabilities {
     }
 }
 
+/// An additional URL returned alongside the canonical upload URL, such as an
+/// alternate quality, direct file link, or thumbnail.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UploadLink {
+    pub label: String,
+    pub url: String,
+}
+
+impl UploadLink {
+    pub fn new(label: impl Into<String>, url: impl Into<String>) -> Self {
+        Self {
+            label: label.into(),
+            url: url.into(),
+        }
+    }
+}
+
 /// The outcome of uploading one file through a service.
 #[derive(Debug, Clone)]
 pub struct UploadResult {
-    /// The public URL(s) the file is reachable at, one per uploaded part.
+    /// The canonical public URLs for the upload. Every provider returns at
+    /// least one; preprocessing can turn one source file into multiple parts,
+    /// each with its own canonical URL.
     pub urls: Vec<String>,
+    /// Other URLs for the same upload, each with a short label (for example
+    /// `"1080p"`, `"direct"`, or `"thumbnail"`).
+    pub links: Vec<UploadLink>,
     /// The raw JSON response body, retained for callers that need details the
     /// uploader did not surface.
     pub raw_response: Option<Value>,
+}
+
+impl UploadResult {
+    pub fn new(url: impl Into<String>) -> Self {
+        Self {
+            urls: vec![url.into()],
+            links: Vec::new(),
+            raw_response: None,
+        }
+    }
+
+    pub fn with_urls(mut self, urls: impl IntoIterator<Item = impl Into<String>>) -> Self {
+        self.urls = urls.into_iter().map(Into::into).collect();
+        self
+    }
+
+    pub fn with_link(mut self, label: impl Into<String>, url: impl Into<String>) -> Self {
+        self.links.push(UploadLink::new(label, url));
+        self
+    }
+
+    pub fn with_links(mut self, links: impl IntoIterator<Item = UploadLink>) -> Self {
+        self.links.extend(links);
+        self
+    }
+
+    pub fn with_raw_response(mut self, raw_response: Value) -> Self {
+        self.raw_response = Some(raw_response);
+        self
+    }
+
+    /// The URL for `label`, when the provider returned that link.
+    pub fn link(&self, label: &str) -> Option<&str> {
+        self.links
+            .iter()
+            .find(|link| link.label == label)
+            .map(|link| link.url.as_str())
+    }
+
+    /// The URL for `label`, falling back to the first canonical URL.
+    pub fn preferred_url(&self, label: &str) -> Option<&str> {
+        self.link(label)
+            .or_else(|| self.urls.first().map(String::as_str))
+    }
 }
 
 pub type BoxedUploader = Box<dyn Uploader>;

@@ -25,9 +25,13 @@ async fn main() -> anyhow::Result<()> {
     };
 
     // Upload a single file. init() runs first; a "successful" response
-    // without a URL comes back as an error, not a silent empty list.
+    // without a canonical URL comes back as an error, not a silent empty list.
     let result = pipeline::upload_file("video.mp4", &uploader, &config).await;
-    println!("{:?} {:?}", result.urls, result.error);
+    println!("{:?} {:?} {:?}", result.urls, result.links, result.error);
+    println!(
+        "direct: {:?}",
+        result.preferred_url(upio::links::DIRECT)
+    );
 
     // Upload a batch, up to 4 at a time.
     let files = vec!["a.mp4".to_string(), "b.mp4".to_string()];
@@ -41,9 +45,37 @@ async fn main() -> anyhow::Result<()> {
 ```
 
 Every service implements the `Uploader` trait, so the same pipeline works for
-any of them. The pipeline calls `init()` before every upload, plain and
-preprocessed alike, so token verification happens exactly once per file and a
-failed init performs zero upload calls.
+any of them. Every `UploadResult` has one or more canonical `urls` (a
+preprocessed file can produce several uploaded parts); providers can attach
+other versions or related links through `UploadResult::links` (each with a
+short label such as `1080p`, `direct`, or `thumbnail`). `link(label)` returns
+a matching extra link, `preferred_url(label)` falls back to the canonical URL,
+and `FileResult::uploads` keeps each processed part's URLs and links together.
+For multipart files, `preferred_urls(label)` returns one URL per part with the
+same per-part fallback. Use the constants in `upio::links` (`DIRECT`,
+`THUMBNAIL`, `ORIGINAL`, `MEDIUM`, `EMBED`) or inspect a service's declared
+labels with `UploaderId::from_name("pixeldrain").unwrap().links()`.
+
+<!-- BEGIN generated: service_links -->
+
+| Service     | Label       | Description                                                    |
+| ----------- | ----------- | -------------------------------------------------------------- |
+| Bunkr.cr    | -           | No additional links                                            |
+| GoFile.io   | -           | No additional links                                            |
+| Fileditch   | `embed`     | Embeddable player URL for .mp4 uploads                         |
+| Filester.me | `thumbnail` | Thumbnail image for the uploaded file                          |
+| GoonBox     | `original`  | Full-resolution original image                                 |
+| GoonBox     | `medium`    | Medium-sized image version                                     |
+| GoonBox     | `thumbnail` | Thumbnail image                                                |
+| GoonBox     | `direct`    | Direct original image link from the embed payload when present |
+| Pixeldrain  | `direct`    | Direct file download URL                                       |
+| Pixeldrain  | `thumbnail` | Thumbnail image for media files when available                 |
+
+<!-- END generated: service_links -->
+
+The pipeline calls `init()` before every upload, plain and preprocessed alike,
+so token verification happens exactly once per file and a failed init performs
+zero upload calls.
 
 Constructors are synchronous. Network setup happens in `init()`. Each
 uploader's constructor is part of its own crate, and `ServiceDef::fields`

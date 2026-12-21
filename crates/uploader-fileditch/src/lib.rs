@@ -7,7 +7,10 @@ use upio_core::error::UploadError;
 use upio_core::filesize::FileSize;
 use upio_core::http::counted_file_stream;
 use upio_core::http::{file_name_from_path, map_io_error, map_reqwest_error, parse_json_response};
-use upio_core::service::{BuildError, DownloadDef, EndpointField, ServiceDef, ServiceField};
+use upio_core::links::EMBED;
+use upio_core::service::{
+    BuildError, DownloadDef, EndpointField, ServiceDef, ServiceField, ServiceLink,
+};
 use upio_core::types::{
     BoxedUploader, UploadResult, Uploader, UploaderCapabilities, UploaderEndpointConfig,
 };
@@ -60,10 +63,22 @@ fn parse_upload_response(
         });
     }
 
-    Ok(UploadResult {
-        urls: vec![parsed.url],
-        raw_response: Some(raw_response),
-    })
+    let mut result = UploadResult::new(parsed.url.clone()).with_raw_response(raw_response);
+    if let Some(embed) = embed_url(&parsed.url) {
+        result = result.with_link(EMBED, embed);
+    }
+    Ok(result)
+}
+
+fn embed_url(url: &str) -> Option<String> {
+    let mut parsed = reqwest::Url::parse(url).ok()?;
+    if !parsed.path().to_ascii_lowercase().ends_with(".mp4") {
+        return None;
+    }
+    parsed.set_scheme("https").ok()?;
+    parsed.set_host(Some("embedditch.st")).ok()?;
+    parsed.set_port(None).ok()?;
+    Some(parsed.to_string())
 }
 
 /// Fileditch.com uploader.
@@ -177,11 +192,17 @@ const FIELDS: &[ServiceField] = &[ServiceField::upload_optional(
     "Optional. Uploads made with it are listed in your account.",
 )];
 
+const LINKS: &[ServiceLink] = &[ServiceLink::new(
+    EMBED,
+    "Embeddable player URL for .mp4 uploads",
+)];
+
 pub static FILEDITCH_SERVICE: ServiceDef = ServiceDef {
     name: FileditchUploader::NAME,
     display_name: "Fileditch",
     crate_name: env!("CARGO_PKG_NAME"),
     fields: FIELDS,
+    links: LINKS,
     capabilities: FileditchUploader::CAPABILITIES,
     max_file_size: FileditchUploader::MAX_FILE_SIZE,
     build,
@@ -193,4 +214,44 @@ fn build(config: &UploaderEndpointConfig) -> Result<BoxedUploader, BuildError> {
         Some(token) => FileditchUploader::with_token(token),
         None => FileditchUploader::new(),
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use upio_core::types::UploadLink;
+
+    #[test]
+    fn mp4_uploads_include_an_embed_link() {
+        let json = serde_json::json!({
+            "success": true,
+            "url": "https://fileditchvids.st/alpha27/a3f9c1b2d4e5f6071829/yourfile.mp4",
+            "filename": "yourfile.mp4",
+            "size": 104857600
+        });
+        let result = parse_upload_response(json, 200).unwrap();
+        assert_eq!(
+            result.urls,
+            vec!["https://fileditchvids.st/alpha27/a3f9c1b2d4e5f6071829/yourfile.mp4"]
+        );
+        assert_eq!(
+            result.links,
+            vec![UploadLink::new(
+                "embed",
+                "https://embedditch.st/alpha27/a3f9c1b2d4e5f6071829/yourfile.mp4"
+            )]
+        );
+    }
+
+    #[test]
+    fn non_mp4_uploads_have_no_embed_link() {
+        let json = serde_json::json!({
+            "success": true,
+            "url": "https://itsfileditchfiles.st/balpha0/b7e2d1c0a9f8e7d6c5b4/notes.txt",
+            "filename": "notes.txt",
+            "size": 2048
+        });
+        let result = parse_upload_response(json, 200).unwrap();
+        assert!(result.links.is_empty());
+    }
 }
