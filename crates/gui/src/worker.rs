@@ -230,7 +230,7 @@ async fn run_upload(
                         item,
                         service,
                         result.urls,
-                        result.links,
+                        result.extras,
                         result.error,
                         false,
                     )

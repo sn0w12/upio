@@ -27,11 +27,12 @@ async fn main() -> anyhow::Result<()> {
     // Upload a single file. init() runs first; a "successful" response
     // without a canonical URL comes back as an error, not a silent empty list.
     let result = pipeline::upload_file("video.mp4", &uploader, &config).await;
-    println!("{:?} {:?} {:?}", result.urls, result.links, result.error);
+    println!("{:?} {:?} {:?}", result.urls, result.extras, result.error);
     println!(
         "direct: {:?}",
-        result.preferred_url(upio::links::DIRECT)
+        result.preferred_url(upio::extras::DIRECT)
     );
+    println!("embed: {:?}", result.text(upio::extras::BBCODE));
 
     // Upload a batch, up to 4 at a time.
     let files = vec!["a.mp4".to_string(), "b.mp4".to_string()];
@@ -46,32 +47,43 @@ async fn main() -> anyhow::Result<()> {
 
 Every service implements the `Uploader` trait, so the same pipeline works for
 any of them. Every `UploadResult` has one or more canonical `urls` (a
-preprocessed file can produce several uploaded parts); providers can attach
-other versions or related links through `UploadResult::links` (each with a
-short label such as `1080p`, `direct`, or `thumbnail`). `link(label)` returns
-a matching extra link, `preferred_url(label)` falls back to the canonical URL,
-and `FileResult::uploads` keeps each processed part's URLs and links together.
+preprocessed file can produce several uploaded parts). Providers can attach
+other outputs through `UploadResult::extras`, each an `UploadExtra` with a
+`label`, `kind`, and `value`. URL extras hold alternate links or thumbnails;
+text extras hold things like embed code, IDs, hashes, and dimensions. `link`
+and `preferred_url` skip text extras, `text` returns text extras, and
+`FileResult::uploads` keeps each processed part's URLs and extras together.
 For multipart files, `preferred_urls(label)` returns one URL per part with the
-same per-part fallback. Use the constants in `upio::links` (`DIRECT`,
-`THUMBNAIL`, `ORIGINAL`, `MEDIUM`, `EMBED`) or inspect a service's declared
-labels with `UploaderId::from_name("pixeldrain").unwrap().links()`.
+same per-part fallback. Use the label constants in `upio::extras` or inspect a
+service's declared extras with
+`UploaderId::from_name("pixeldrain").unwrap().extras()`.
 
-<!-- BEGIN generated: service_links -->
+<!-- BEGIN generated: service_extras -->
 
-| Service     | Label       | Description                                                    |
-| ----------- | ----------- | -------------------------------------------------------------- |
-| Bunkr.cr    | -           | No additional links                                            |
-| GoFile.io   | -           | No additional links                                            |
-| Fileditch   | `embed`     | Embeddable player URL for .mp4 uploads                         |
-| Filester.me | `thumbnail` | Thumbnail image for the uploaded file                          |
-| GoonBox     | `original`  | Full-resolution original image                                 |
-| GoonBox     | `medium`    | Medium-sized image version                                     |
-| GoonBox     | `thumbnail` | Thumbnail image                                                |
-| GoonBox     | `direct`    | Direct original image link from the embed payload when present |
-| Pixeldrain  | `direct`    | Direct file download URL                                       |
-| Pixeldrain  | `thumbnail` | Thumbnail image for media files when available                 |
+| Service     | Label       | Kind | Description                                                    |
+| ----------- | ----------- | ---- | -------------------------------------------------------------- |
+| Bunkr.cr    | `filename`  | text | Stored filename returned by the upload                         |
+| GoFile.io   | `code`      | text | Share code for the uploaded file                               |
+| GoFile.io   | `md5`       | text | MD5 hash of the uploaded file                                  |
+| Fileditch   | `embed`     | url  | Embeddable player URL for .mp4 uploads                         |
+| Fileditch   | `filename`  | text | Stored filename returned by the upload                         |
+| Fileditch   | `size`      | text | File size in bytes                                             |
+| Filester.me | `thumbnail` | url  | Thumbnail image for the uploaded file                          |
+| Filester.me | `slug`      | text | Share slug for the uploaded file                               |
+| Filester.me | `file_id`   | text | Numeric identifier of the uploaded file                        |
+| GoonBox     | `original`  | url  | Full-resolution original image                                 |
+| GoonBox     | `medium`    | url  | Medium-sized image version                                     |
+| GoonBox     | `thumbnail` | url  | Thumbnail image                                                |
+| GoonBox     | `direct`    | url  | Direct original image link from the embed payload when present |
+| GoonBox     | `bbcode`    | text | Ready-to-use BBCode embed string                               |
+| GoonBox     | `width`     | text | Image width in pixels                                          |
+| GoonBox     | `height`    | text | Image height in pixels                                         |
+| Pixeldrain  | `direct`    | url  | Direct file download URL                                       |
+| Pixeldrain  | `thumbnail` | url  | Thumbnail image for media files when available                 |
+| Pixeldrain  | `name`      | text | Stored filename                                                |
+| Pixeldrain  | `size`      | text | File size in bytes                                             |
 
-<!-- END generated: service_links -->
+<!-- END generated: service_extras -->
 
 The pipeline calls `init()` before every upload, plain and preprocessed alike,
 so token verification happens exactly once per file and a failed init performs

@@ -11,7 +11,7 @@ use upio_core::filesize::FileSize;
 use upio_core::types::{UploaderCapabilities, UploaderEndpointConfig};
 use upio_core::{BoxedDownloader, BoxedUploader, DownloadDef, UploadError};
 
-pub use upio_core::{BuildError, ServiceDef, ServiceLink, ServiceSchema};
+pub use upio_core::{BuildError, ServiceDef, ServiceExtra, ServiceSchema};
 
 /// Configuration schemas for every compiled-in service, in registry order.
 pub fn service_schemas() -> Vec<ServiceSchema> {
@@ -43,9 +43,9 @@ impl UploaderId {
         self.0.capabilities
     }
 
-    /// Extra link labels this service may return alongside its canonical URL.
-    pub fn links(self) -> &'static [ServiceLink] {
-        self.0.links
+    /// Extra outputs this service may return alongside its canonical URLs.
+    pub fn extras(self) -> &'static [ServiceExtra] {
+        self.0.extras
     }
 
     /// The download half of this service, when it has one.

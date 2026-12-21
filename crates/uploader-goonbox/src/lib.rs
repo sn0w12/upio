@@ -24,14 +24,15 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::sync::RwLock;
 use upio_core::error::UploadError;
+use upio_core::extras::{BBCODE, DIRECT, HEIGHT, MEDIUM, ORIGINAL, THUMBNAIL, WIDTH};
 use upio_core::filesize::FileSize;
 use upio_core::http::{map_reqwest_error, tracked_file_part};
-use upio_core::links::{DIRECT, MEDIUM, ORIGINAL, THUMBNAIL};
 use upio_core::service::{
-    BuildError, DownloadDef, EndpointField, ServiceDef, ServiceField, ServiceLink,
+    BuildError, DownloadDef, EndpointField, ServiceDef, ServiceExtra, ServiceField,
 };
 use upio_core::types::{
-    BoxedUploader, UploadLink, UploadResult, Uploader, UploaderCapabilities, UploaderEndpointConfig,
+    BoxedUploader, UploadExtra, UploadResult, Uploader, UploaderCapabilities,
+    UploaderEndpointConfig,
 };
 
 use login::{Credentials, Session, BASE_URL, XSRF_HEADER};
@@ -70,10 +71,13 @@ struct UploadImage {
     original_url: Option<String>,
     medium_url: Option<String>,
     thumb_url: Option<String>,
+    width: Option<u64>,
+    height: Option<u64>,
 }
 
 #[derive(Deserialize)]
 struct UploadEmbed {
+    bbcode: Option<String>,
     direct: Option<String>,
     medium: Option<String>,
     thumb: Option<String>,
@@ -104,14 +108,20 @@ fn image_id(image: &UploadImage) -> Option<String> {
     })
 }
 
-fn push_link(links: &mut Vec<UploadLink>, canonical: &str, label: &str, url: Option<String>) {
+fn push_link(extras: &mut Vec<UploadExtra>, canonical: &str, label: &str, url: Option<String>) {
     let Some(url) = non_empty(url) else {
         return;
     };
-    if url == canonical || links.iter().any(|link| link.url == url) {
+    if url == canonical || extras.iter().any(|extra| extra.value == url) {
         return;
     }
-    links.push(UploadLink::new(label, url));
+    extras.push(UploadExtra::url(label, url));
+}
+
+fn push_text(extras: &mut Vec<UploadExtra>, label: &str, value: Option<String>) {
+    if let Some(value) = value.filter(|value| !value.trim().is_empty()) {
+        extras.push(UploadExtra::text(label, value));
+    }
 }
 
 fn parse_upload_response(json: Value, status_code: u16) -> Result<UploadResult, UploadError> {
@@ -142,33 +152,46 @@ fn parse_upload_response(json: Value, status_code: u16) -> Result<UploadResult, 
             status_code: Some(status_code),
         })?;
 
-    let mut links = Vec::new();
-    push_link(&mut links, &canonical, ORIGINAL, original);
-    push_link(&mut links, &canonical, MEDIUM, medium);
-    push_link(&mut links, &canonical, THUMBNAIL, thumb);
+    let mut extras = Vec::new();
+    push_link(&mut extras, &canonical, ORIGINAL, original);
+    push_link(&mut extras, &canonical, MEDIUM, medium);
+    push_link(&mut extras, &canonical, THUMBNAIL, thumb);
     if let Some(embed) = embed {
         push_link(
-            &mut links,
+            &mut extras,
             &canonical,
             DIRECT,
             non_empty(embed.direct.clone()),
         );
         push_link(
-            &mut links,
+            &mut extras,
             &canonical,
             MEDIUM,
             non_empty(embed.medium.clone()),
         );
         push_link(
-            &mut links,
+            &mut extras,
             &canonical,
             THUMBNAIL,
             non_empty(embed.thumb.clone()),
         );
+        push_text(&mut extras, BBCODE, embed.bbcode.clone());
+    }
+    if let Some(image) = image {
+        push_text(
+            &mut extras,
+            WIDTH,
+            image.width.map(|width| width.to_string()),
+        );
+        push_text(
+            &mut extras,
+            HEIGHT,
+            image.height.map(|height| height.to_string()),
+        );
     }
 
     Ok(UploadResult::new(canonical)
-        .with_links(links)
+        .with_extras(extras)
         .with_raw_response(json))
 }
 
@@ -531,14 +554,17 @@ const FIELDS: &[ServiceField] = &[
     ),
 ];
 
-const LINKS: &[ServiceLink] = &[
-    ServiceLink::new(ORIGINAL, "Full-resolution original image"),
-    ServiceLink::new(MEDIUM, "Medium-sized image version"),
-    ServiceLink::new(THUMBNAIL, "Thumbnail image"),
-    ServiceLink::new(
+const EXTRAS: &[ServiceExtra] = &[
+    ServiceExtra::url(ORIGINAL, "Full-resolution original image"),
+    ServiceExtra::url(MEDIUM, "Medium-sized image version"),
+    ServiceExtra::url(THUMBNAIL, "Thumbnail image"),
+    ServiceExtra::url(
         DIRECT,
         "Direct original image link from the embed payload when present",
     ),
+    ServiceExtra::text(BBCODE, "Ready-to-use BBCode embed string"),
+    ServiceExtra::text(WIDTH, "Image width in pixels"),
+    ServiceExtra::text(HEIGHT, "Image height in pixels"),
 ];
 
 pub static GOONBOX_SERVICE: ServiceDef = ServiceDef {
@@ -546,7 +572,7 @@ pub static GOONBOX_SERVICE: ServiceDef = ServiceDef {
     display_name: "GoonBox",
     crate_name: env!("CARGO_PKG_NAME"),
     fields: FIELDS,
-    links: LINKS,
+    extras: EXTRAS,
     capabilities: GoonboxUploader::CAPABILITIES,
     max_file_size: GoonboxUploader::MAX_FILE_SIZE,
     build,
@@ -601,17 +627,21 @@ mod tests {
                 "encoded_id": "abc123",
                 "original_url": "https://cdn.test/original.png",
                 "medium_url": "https://cdn.test/medium.png",
-                "thumb_url": "https://cdn.test/thumb.png"
+                "thumb_url": "https://cdn.test/thumb.png",
+                "width": 1080,
+                "height": 1920
             }
         });
         let result = parse_upload_response(json, 201).unwrap();
         assert_eq!(result.urls, vec!["https://goonbox.cr/img/abc123"]);
         assert_eq!(
-            result.links,
+            result.extras,
             vec![
-                UploadLink::new("original", "https://cdn.test/original.png"),
-                UploadLink::new("medium", "https://cdn.test/medium.png"),
-                UploadLink::new("thumbnail", "https://cdn.test/thumb.png"),
+                UploadExtra::url(ORIGINAL, "https://cdn.test/original.png"),
+                UploadExtra::url(MEDIUM, "https://cdn.test/medium.png"),
+                UploadExtra::url(THUMBNAIL, "https://cdn.test/thumb.png"),
+                UploadExtra::text(WIDTH, "1080"),
+                UploadExtra::text(HEIGHT, "1920"),
             ]
         );
     }
@@ -622,16 +652,18 @@ mod tests {
             "image": { "id": 42 },
             "embed": {
                 "direct": "https://cdn.test/direct.png",
-                "thumb": "https://cdn.test/thumb.png"
+                "thumb": "https://cdn.test/thumb.png",
+                "bbcode": "[img]https://cdn.test/thumb.png[/img]"
             }
         });
         let result = parse_upload_response(json, 201).unwrap();
         assert_eq!(result.urls, vec!["https://goonbox.cr/img/42"]);
         assert_eq!(
-            result.links,
+            result.extras,
             vec![
-                UploadLink::new("direct", "https://cdn.test/direct.png"),
-                UploadLink::new("thumbnail", "https://cdn.test/thumb.png"),
+                UploadExtra::url(DIRECT, "https://cdn.test/direct.png"),
+                UploadExtra::url(THUMBNAIL, "https://cdn.test/thumb.png"),
+                UploadExtra::text(BBCODE, "[img]https://cdn.test/thumb.png[/img]"),
             ]
         );
     }

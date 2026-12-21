@@ -18,7 +18,7 @@ const BLOCKS: &[(&str, Render)] = &[
     ("services", services_table),
     ("strategies", strategies_table),
     ("service_config", service_config_reference),
-    ("service_links", service_links_table),
+    ("service_extras", service_extras_table),
 ];
 
 /// Files synced by the docs command, relative to the repository root, with the
@@ -26,7 +26,7 @@ const BLOCKS: &[(&str, Render)] = &[
 pub const TARGETS: &[(&str, &[&str])] = &[
     ("README.md", &["services", "service_config"]),
     ("docs/preprocessing.md", &["strategies"]),
-    ("docs/library.md", &["service_links"]),
+    ("docs/library.md", &["service_extras"]),
 ];
 
 const OPTIONAL_TOKEN_NOTE: &str = "\\* Optional. Anonymous uploads work without auth, however \
@@ -199,31 +199,33 @@ fn field_comment(field: &ServiceField) -> String {
     }
 }
 
-fn service_links_table() -> String {
+fn service_extras_table() -> String {
     let rows = UploaderId::ALL
         .iter()
         .flat_map(|id| {
             let def = id.def();
-            if def.links.is_empty() {
+            if def.extras.is_empty() {
                 return vec![vec![
                     def.display_name.to_string(),
                     "-".to_string(),
-                    "No additional links".to_string(),
+                    "-".to_string(),
+                    "No additional outputs".to_string(),
                 ]];
             }
-            def.links
+            def.extras
                 .iter()
-                .map(|link| {
+                .map(|extra| {
                     vec![
                         def.display_name.to_string(),
-                        format!("`{}`", link.label),
-                        link.description.to_string(),
+                        format!("`{}`", extra.label),
+                        format!("{:?}", extra.kind).to_lowercase(),
+                        extra.description.to_string(),
                     ]
                 })
                 .collect()
         })
         .collect::<Vec<_>>();
-    render_table(&["Service", "Label", "Description"], &rows)
+    render_table(&["Service", "Label", "Kind", "Description"], &rows)
 }
 
 fn replace_block(text: &str, block: &str, content: &str, eol: &str) -> Result<String, DocsError> {
@@ -377,9 +379,9 @@ stale
 stale
 <!-- END generated: service_config -->
 
-<!-- BEGIN generated: service_links -->
+<!-- BEGIN generated: service_extras -->
 stale
-<!-- END generated: service_links -->
+<!-- END generated: service_extras -->
 
 Outro
 ";
@@ -392,7 +394,7 @@ Outro
         assert!(synced.contains(&services_table()));
         assert!(synced.contains(&strategies_table()));
         assert!(synced.contains(&service_config_reference()));
-        assert!(synced.contains(&service_links_table()));
+        assert!(synced.contains(&service_extras_table()));
         assert!(synced.starts_with("Intro"));
         assert!(synced.ends_with("Outro\n"));
     }

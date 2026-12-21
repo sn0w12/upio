@@ -11,9 +11,12 @@ use tokio::time::{sleep, Duration};
 use upio_core::http::UploadProgress;
 
 use upio_core::error::UploadError;
+use upio_core::extras::FILENAME;
 use upio_core::filesize::FileSize;
 use upio_core::http::{file_name_from_path, map_io_error, map_reqwest_error};
-use upio_core::service::{BuildError, DownloadDef, EndpointField, ServiceDef, ServiceField};
+use upio_core::service::{
+    BuildError, DownloadDef, EndpointField, ServiceDef, ServiceExtra, ServiceField,
+};
 use upio_core::types::{
     BoxedUploader, UploadResult, Uploader, UploaderCapabilities, UploaderEndpointConfig,
 };
@@ -45,6 +48,7 @@ struct UploadResponse {
 #[derive(Debug, Deserialize)]
 struct UploadedFile {
     url: String,
+    name: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -279,7 +283,7 @@ impl BunkrUploader {
         path: &str,
         album_id: Option<&str>,
         progress: Option<&UploadProgress>,
-    ) -> Result<String, UploadError> {
+    ) -> Result<UploadedFile, UploadError> {
         let server = self.server_config().await?;
 
         let p = Path::new(path);
@@ -337,7 +341,7 @@ impl BunkrUploader {
         upload_url: &str,
         record_failure: bool,
         progress: Option<&UploadProgress>,
-    ) -> Result<Option<String>, UploadError> {
+    ) -> Result<Option<UploadedFile>, UploadError> {
         let file_name = file_name_from_path(&path.to_string_lossy());
         let mut headers = reqwest::header::HeaderMap::new();
         let token_header = self.token.parse().map_err(|e| UploadError {
@@ -413,7 +417,7 @@ impl BunkrUploader {
             };
         }
 
-        Ok(res.files.and_then(|f| f.first().map(|x| x.url.clone())))
+        Ok(res.files.and_then(|mut files| files.drain(..).next()))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -425,7 +429,7 @@ impl BunkrUploader {
         upload_url: &str,
         record_failure: bool,
         progress: Option<&UploadProgress>,
-    ) -> Result<Option<String>, UploadError> {
+    ) -> Result<Option<UploadedFile>, UploadError> {
         let server = self.server_config().await?;
         let total_size = path.metadata().map_err(map_io_error)?.len();
         // Ceiling division in checked arithmetic; a zero chunk size is
@@ -584,7 +588,7 @@ impl BunkrUploader {
             };
         }
 
-        Ok(res.files.and_then(|f| f.first().map(|x| x.url.clone())))
+        Ok(res.files.and_then(|mut files| files.drain(..).next()))
     }
 
     pub async fn get_albums(&self) -> Result<Vec<Album>, UploadError> {
@@ -701,10 +705,14 @@ impl Uploader for BunkrUploader {
         progress: Option<UploadProgress>,
     ) -> Result<UploadResult, UploadError> {
         self.server_config().await?;
-        let url = self
+        let uploaded = self
             .upload_file_inner(file_path, config.folder_id.as_deref(), progress.as_ref())
             .await?;
-        Ok(UploadResult::new(url))
+        let mut result = UploadResult::new(uploaded.url);
+        if let Some(name) = uploaded.name.filter(|name| !name.trim().is_empty()) {
+            result = result.with_text(FILENAME, name);
+        }
+        Ok(result)
     }
 
     async fn get_or_create_folder(
@@ -764,12 +772,17 @@ const FIELDS: &[ServiceField] = &[
     ),
 ];
 
+const EXTRAS: &[ServiceExtra] = &[ServiceExtra::text(
+    FILENAME,
+    "Stored filename returned by the upload",
+)];
+
 pub static BUNKR_SERVICE: ServiceDef = ServiceDef {
     name: BunkrUploader::NAME,
     display_name: "Bunkr.cr",
     crate_name: env!("CARGO_PKG_NAME"),
     fields: FIELDS,
-    links: &[],
+    extras: EXTRAS,
     capabilities: BunkrUploader::CAPABILITIES,
     max_file_size: BunkrUploader::MAX_FILE_SIZE,
     build,

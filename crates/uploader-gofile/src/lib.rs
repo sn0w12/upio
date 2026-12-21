@@ -2,9 +2,12 @@ use async_trait::async_trait;
 use reqwest::Client;
 use serde::Deserialize;
 use upio_core::error::UploadError;
+use upio_core::extras::{CODE, MD5};
 use upio_core::filesize::FileSize;
 use upio_core::http::{map_reqwest_error, parse_json_response, tracked_file_part};
-use upio_core::service::{BuildError, DownloadDef, EndpointField, ServiceDef, ServiceField};
+use upio_core::service::{
+    BuildError, DownloadDef, EndpointField, ServiceDef, ServiceExtra, ServiceField,
+};
 use upio_core::types::{
     BoxedUploader, UploadResult, Uploader, UploaderCapabilities, UploaderEndpointConfig,
 };
@@ -35,6 +38,8 @@ struct ServersResponse {
 struct UploadData {
     #[serde(rename = "downloadPage")]
     download_page: Option<String>,
+    code: Option<String>,
+    md5: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -314,15 +319,26 @@ impl Uploader for GoFileUploader {
                 status_code: None,
             })?;
 
-        let url = data
-            .download_page
+        let UploadData {
+            download_page,
+            code,
+            md5,
+        } = data;
+        let url = download_page
             .filter(|url| !url.trim().is_empty())
             .ok_or_else(|| UploadError {
                 message: "gofile response did not include a download page URL".to_string(),
                 status_code: None,
             })?;
 
-        Ok(UploadResult::new(url).with_raw_response(response))
+        let mut result = UploadResult::new(url).with_raw_response(response);
+        if let Some(code) = code.filter(|code| !code.trim().is_empty()) {
+            result = result.with_text(CODE, code);
+        }
+        if let Some(md5) = md5.filter(|md5| !md5.trim().is_empty()) {
+            result = result.with_text(MD5, md5);
+        }
+        Ok(result)
     }
 
     async fn get_or_create_folder(
@@ -399,12 +415,17 @@ const FIELDS: &[ServiceField] = &[
     ),
 ];
 
+const EXTRAS: &[ServiceExtra] = &[
+    ServiceExtra::text(CODE, "Share code for the uploaded file"),
+    ServiceExtra::text(MD5, "MD5 hash of the uploaded file"),
+];
+
 pub static GOFILE_SERVICE: ServiceDef = ServiceDef {
     name: GoFileUploader::NAME,
     display_name: "GoFile.io",
     crate_name: env!("CARGO_PKG_NAME"),
     fields: FIELDS,
-    links: &[],
+    extras: EXTRAS,
     capabilities: GoFileUploader::CAPABILITIES,
     max_file_size: GoFileUploader::MAX_FILE_SIZE,
     build,

@@ -1,6 +1,6 @@
 use crate::download::{BoxedDownloader, ParsedUrl};
 use crate::filesize::FileSize;
-use crate::types::{BoxedUploader, UploaderCapabilities, UploaderEndpointConfig};
+use crate::types::{BoxedUploader, UploadExtraKind, UploaderCapabilities, UploaderEndpointConfig};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum EndpointField {
@@ -179,16 +179,29 @@ pub struct ServiceSchema {
     pub fields: &'static [ServiceField],
 }
 
-/// An extra link label a service may return alongside its canonical upload URL.
+/// An extra output label a service may return alongside its canonical upload URL.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ServiceLink {
+pub struct ServiceExtra {
     pub label: &'static str,
+    pub kind: UploadExtraKind,
     pub description: &'static str,
 }
 
-impl ServiceLink {
-    pub const fn new(label: &'static str, description: &'static str) -> Self {
-        Self { label, description }
+impl ServiceExtra {
+    pub const fn url(label: &'static str, description: &'static str) -> Self {
+        Self {
+            label,
+            kind: UploadExtraKind::Url,
+            description,
+        }
+    }
+
+    pub const fn text(label: &'static str, description: &'static str) -> Self {
+        Self {
+            label,
+            kind: UploadExtraKind::Text,
+            description,
+        }
     }
 }
 
@@ -222,7 +235,7 @@ pub struct ServiceDef {
     pub display_name: &'static str,
     pub crate_name: &'static str,
     pub fields: &'static [ServiceField],
-    pub links: &'static [ServiceLink],
+    pub extras: &'static [ServiceExtra],
     pub capabilities: UploaderCapabilities,
     pub max_file_size: FileSize,
     pub build: fn(&UploaderEndpointConfig) -> Result<BoxedUploader, BuildError>,

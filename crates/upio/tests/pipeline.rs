@@ -7,7 +7,8 @@ use upio::filesize::FileSize;
 use upio::pipeline::{upload_file, upload_files, FileResult};
 use upio::preprocess::{PreprocessConfig, PreprocessRule, PreprocessStrategy};
 use upio::{
-    UploadError, UploadLink, UploadResult, Uploader, UploaderCapabilities, UploaderEndpointConfig,
+    UploadError, UploadExtra, UploadExtraKind, UploadResult, Uploader, UploaderCapabilities,
+    UploaderEndpointConfig,
 };
 
 #[derive(Clone)]
@@ -16,7 +17,7 @@ struct FakeUploader {
     fail: bool,
     fail_init: bool,
     urls: Vec<String>,
-    links: Vec<UploadLink>,
+    extras: Vec<UploadExtra>,
     uploaded: Arc<Mutex<Vec<String>>>,
     /// Number of times [`Uploader::init`] ran; atomics need no locking.
     init_count: Arc<AtomicUsize>,
@@ -29,7 +30,7 @@ impl FakeUploader {
             fail: false,
             fail_init: false,
             urls: Vec::new(),
-            links: Vec::new(),
+            extras: Vec::new(),
             uploaded: Arc::new(Mutex::new(Vec::new())),
             init_count: Arc::new(AtomicUsize::new(0)),
         }
@@ -72,7 +73,7 @@ impl Uploader for FakeUploader {
         }
         let mut result =
             UploadResult::new(format!("https://fake/{}", file_path.replace('\\', "/")))
-                .with_links(self.links.clone());
+                .with_extras(self.extras.clone());
         if !self.urls.is_empty() {
             result = result.with_urls(self.urls.clone());
         }
@@ -342,15 +343,16 @@ async fn init_failure_with_preprocessing_also_blocks_uploads() {
 }
 
 #[tokio::test]
-async fn additional_links_survive_the_pipeline() {
+async fn additional_outputs_survive_the_pipeline() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("clip.mp4");
     std::fs::write(&path, b"hello").unwrap();
 
     let uploader = FakeUploader {
-        links: vec![
-            UploadLink::new("1080p", "https://fake/1080p.mp4"),
-            UploadLink::new("thumbnail", "https://fake/thumb.jpg"),
+        extras: vec![
+            UploadExtra::url("1080p", "https://fake/1080p.mp4"),
+            UploadExtra::url("thumbnail", "https://fake/thumb.jpg"),
+            UploadExtra::text("bbcode", "[img]https://fake/thumb.jpg[/img]"),
         ],
         ..FakeUploader::new()
     };
@@ -361,13 +363,23 @@ async fn additional_links_survive_the_pipeline() {
     assert!(result.error.is_none());
     assert_eq!(result.urls.len(), 1);
     assert_eq!(
-        result.links,
+        result.extras,
         vec![
-            UploadLink::new("1080p", "https://fake/1080p.mp4"),
-            UploadLink::new("thumbnail", "https://fake/thumb.jpg"),
+            UploadExtra::url("1080p", "https://fake/1080p.mp4"),
+            UploadExtra::url("thumbnail", "https://fake/thumb.jpg"),
+            UploadExtra::text("bbcode", "[img]https://fake/thumb.jpg[/img]"),
         ]
     );
     assert_eq!(result.link("1080p"), Some("https://fake/1080p.mp4"));
+    assert_eq!(result.link("bbcode"), None);
+    assert_eq!(
+        result.text("bbcode"),
+        Some("[img]https://fake/thumb.jpg[/img]")
+    );
+    assert_eq!(
+        result.preferred_url("bbcode"),
+        Some(result.urls[0].as_str())
+    );
     assert_eq!(result.link("missing"), None);
     assert_eq!(
         result.preferred_url("1080p"),
@@ -382,7 +394,8 @@ async fn additional_links_survive_the_pipeline() {
 #[test]
 fn preferred_urls_falls_back_per_part() {
     let first = UploadResult::new("https://fake/part-1.mp4")
-        .with_link("direct", "https://fake/part-1-direct.mp4");
+        .with_link("direct", "https://fake/part-1-direct.mp4")
+        .with_text("filename", "part-1.mp4");
     let second = UploadResult::new("https://fake/part-2.mp4");
     let result = FileResult {
         file: "clip.mp4".to_string(),
@@ -390,7 +403,10 @@ fn preferred_urls_falls_back_per_part() {
             "https://fake/part-1.mp4".to_string(),
             "https://fake/part-2.mp4".to_string(),
         ],
-        links: vec![UploadLink::new("direct", "https://fake/part-1-direct.mp4")],
+        extras: vec![
+            UploadExtra::url("direct", "https://fake/part-1-direct.mp4"),
+            UploadExtra::text("filename", "part-1.mp4"),
+        ],
         uploads: vec![first, second],
         error: None,
     };
@@ -399,6 +415,11 @@ fn preferred_urls_falls_back_per_part() {
         result.preferred_url("direct"),
         Some("https://fake/part-1-direct.mp4")
     );
+    assert_eq!(
+        result.preferred_url("filename"),
+        Some("https://fake/part-1.mp4")
+    );
+    assert_eq!(result.text("filename"), Some("part-1.mp4"));
     assert_eq!(
         result.preferred_urls("direct"),
         vec!["https://fake/part-1-direct.mp4", "https://fake/part-2.mp4"]
@@ -416,6 +437,7 @@ fn preferred_urls_falls_back_per_part() {
         result.uploads[1].preferred_url("direct"),
         Some("https://fake/part-2.mp4")
     );
+    assert_eq!(result.extras[0].kind, UploadExtraKind::Url);
 }
 
 #[tokio::test]

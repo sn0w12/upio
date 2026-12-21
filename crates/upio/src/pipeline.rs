@@ -48,7 +48,9 @@
 
 use futures::stream::{self, StreamExt};
 use upio_core::preprocess;
-use upio_core::types::{UploadLink, UploadResult, Uploader, UploaderEndpointConfig};
+use upio_core::types::{
+    UploadExtra, UploadExtraKind, UploadResult, Uploader, UploaderEndpointConfig,
+};
 
 /// Outcome of uploading one source file through the pipeline.
 #[derive(Debug)]
@@ -58,42 +60,50 @@ pub struct FileResult {
     /// The canonical URLs the file was uploaded to, one per successfully
     /// uploaded part.
     pub urls: Vec<String>,
-    /// Additional links returned for the uploaded parts, flattened across all
-    /// parts for compatibility. Use [`FileResult::uploads`] to keep links
+    /// Additional outputs returned for the uploaded parts, flattened across
+    /// all parts for compatibility. Use [`FileResult::uploads`] to keep extras
     /// associated with their part.
-    pub links: Vec<UploadLink>,
+    pub extras: Vec<UploadExtra>,
     /// One result per successfully uploaded part, preserving each part's
-    /// canonical URLs and additional links together.
+    /// canonical URLs and additional outputs together.
     pub uploads: Vec<UploadResult>,
     /// If set, at least one part of the file failed to upload.
     pub error: Option<String>,
 }
 
 impl FileResult {
-    /// The first extra link with `label` across all parts.
+    /// The first URL extra with `label` across all parts.
     pub fn link(&self, label: &str) -> Option<&str> {
-        self.links
+        self.extras
             .iter()
-            .find(|link| link.label == label)
-            .map(|link| link.url.as_str())
+            .find(|extra| extra.kind == UploadExtraKind::Url && extra.label == label)
+            .map(|extra| extra.value.as_str())
     }
 
-    /// The first extra link with `label`, falling back to the first canonical
+    /// The first text extra with `label` across all parts.
+    pub fn text(&self, label: &str) -> Option<&str> {
+        self.extras
+            .iter()
+            .find(|extra| extra.kind == UploadExtraKind::Text && extra.label == label)
+            .map(|extra| extra.value.as_str())
+    }
+
+    /// The first URL extra with `label`, falling back to the first canonical
     /// URL.
     pub fn preferred_url(&self, label: &str) -> Option<&str> {
         self.link(label)
             .or_else(|| self.urls.first().map(String::as_str))
     }
 
-    /// One URL per uploaded part: each part's matching link when present,
+    /// One URL per uploaded part: each part's matching URL extra when present,
     /// otherwise that part's canonical URLs.
     pub fn preferred_urls(&self, label: &str) -> Vec<&str> {
         if self.uploads.is_empty() {
             let matched = self
-                .links
+                .extras
                 .iter()
-                .filter(|link| link.label == label)
-                .map(|link| link.url.as_str())
+                .filter(|extra| extra.kind == UploadExtraKind::Url && extra.label == label)
+                .map(|extra| extra.value.as_str())
                 .collect::<Vec<_>>();
             if !matched.is_empty() {
                 return matched;
@@ -104,10 +114,10 @@ impl FileResult {
             .iter()
             .flat_map(|upload| {
                 let matched = upload
-                    .links
+                    .extras
                     .iter()
-                    .filter(|link| link.label == label)
-                    .map(|link| link.url.as_str())
+                    .filter(|extra| extra.kind == UploadExtraKind::Url && extra.label == label)
+                    .map(|extra| extra.value.as_str())
                     .collect::<Vec<_>>();
                 if matched.is_empty() {
                     upload.urls.iter().map(String::as_str).collect()
@@ -149,7 +159,7 @@ pub async fn upload_file_with_progress(
         return FileResult {
             file: file.to_owned(),
             urls: Vec::new(),
-            links: Vec::new(),
+            extras: Vec::new(),
             uploads: Vec::new(),
             error: Some(format!("init failed: {}", e)),
         };
@@ -167,17 +177,17 @@ pub async fn upload_file_with_progress(
             Ok(res) if !has_urls(&res) => FileResult {
                 file: file.to_string(),
                 urls: vec![],
-                links: vec![],
+                extras: vec![],
                 uploads: vec![],
                 error: Some("upload succeeded but the service returned no URL".to_string()),
             },
             Ok(res) => {
                 let urls = res.urls.clone();
-                let links = res.links.clone();
+                let extras = res.extras.clone();
                 FileResult {
                     file: file.to_string(),
                     urls,
-                    links,
+                    extras,
                     uploads: vec![res],
                     error: None,
                 }
@@ -185,7 +195,7 @@ pub async fn upload_file_with_progress(
             Err(e) => FileResult {
                 file: file.to_string(),
                 urls: vec![],
-                links: vec![],
+                extras: vec![],
                 uploads: vec![],
                 error: Some(e.to_string()),
             },
@@ -197,7 +207,7 @@ pub async fn upload_file_with_progress(
     {
         Ok(prepared) => {
             let mut urls = Vec::new();
-            let mut links = Vec::new();
+            let mut extras = Vec::new();
             let mut uploads = Vec::new();
             let mut failures = Vec::new();
 
@@ -214,7 +224,7 @@ pub async fn upload_file_with_progress(
                     }
                     Ok(res) => {
                         urls.extend(res.urls.iter().cloned());
-                        links.extend(res.links.iter().cloned());
+                        extras.extend(res.extras.iter().cloned());
                         uploads.push(res);
                     }
                     Err(e) => failures.push(format!("{}: {}", part.display(), e)),
@@ -235,7 +245,7 @@ pub async fn upload_file_with_progress(
                 FileResult {
                     file: file.to_string(),
                     urls,
-                    links,
+                    extras,
                     uploads,
                     error: None,
                 }
@@ -243,7 +253,7 @@ pub async fn upload_file_with_progress(
                 FileResult {
                     file: file.to_string(),
                     urls,
-                    links,
+                    extras,
                     uploads,
                     error: Some(errors.join("; ")),
                 }
@@ -252,7 +262,7 @@ pub async fn upload_file_with_progress(
         Err(e) => FileResult {
             file: file.to_string(),
             urls: vec![],
-            links: vec![],
+            extras: vec![],
             uploads: vec![],
             error: Some(format!("preprocess failed: {}", e)),
         },

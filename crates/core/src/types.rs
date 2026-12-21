@@ -135,19 +135,35 @@ impl UploaderCapabilities {
     }
 }
 
-/// An additional URL returned alongside the canonical upload URL, such as an
-/// alternate quality, direct file link, or thumbnail.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct UploadLink {
-    pub label: String,
-    pub url: String,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UploadExtraKind {
+    Url,
+    Text,
 }
 
-impl UploadLink {
-    pub fn new(label: impl Into<String>, url: impl Into<String>) -> Self {
+/// An additional output returned alongside the canonical upload URLs, such as
+/// an alternate quality URL, a thumbnail, an embed code, or a response field.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UploadExtra {
+    pub label: String,
+    pub kind: UploadExtraKind,
+    pub value: String,
+}
+
+impl UploadExtra {
+    pub fn url(label: impl Into<String>, url: impl Into<String>) -> Self {
         Self {
             label: label.into(),
-            url: url.into(),
+            kind: UploadExtraKind::Url,
+            value: url.into(),
+        }
+    }
+
+    pub fn text(label: impl Into<String>, value: impl Into<String>) -> Self {
+        Self {
+            label: label.into(),
+            kind: UploadExtraKind::Text,
+            value: value.into(),
         }
     }
 }
@@ -159,9 +175,8 @@ pub struct UploadResult {
     /// least one; preprocessing can turn one source file into multiple parts,
     /// each with its own canonical URL.
     pub urls: Vec<String>,
-    /// Other URLs for the same upload, each with a short label (for example
-    /// `"1080p"`, `"direct"`, or `"thumbnail"`).
-    pub links: Vec<UploadLink>,
+    /// Other outputs for the same upload, each with a label, kind, and value.
+    pub extras: Vec<UploadExtra>,
     /// The raw JSON response body, retained for callers that need details the
     /// uploader did not surface.
     pub raw_response: Option<Value>,
@@ -171,7 +186,7 @@ impl UploadResult {
     pub fn new(url: impl Into<String>) -> Self {
         Self {
             urls: vec![url.into()],
-            links: Vec::new(),
+            extras: Vec::new(),
             raw_response: None,
         }
     }
@@ -182,12 +197,17 @@ impl UploadResult {
     }
 
     pub fn with_link(mut self, label: impl Into<String>, url: impl Into<String>) -> Self {
-        self.links.push(UploadLink::new(label, url));
+        self.extras.push(UploadExtra::url(label, url));
         self
     }
 
-    pub fn with_links(mut self, links: impl IntoIterator<Item = UploadLink>) -> Self {
-        self.links.extend(links);
+    pub fn with_text(mut self, label: impl Into<String>, value: impl Into<String>) -> Self {
+        self.extras.push(UploadExtra::text(label, value));
+        self
+    }
+
+    pub fn with_extras(mut self, extras: impl IntoIterator<Item = UploadExtra>) -> Self {
+        self.extras.extend(extras);
         self
     }
 
@@ -196,12 +216,20 @@ impl UploadResult {
         self
     }
 
-    /// The URL for `label`, when the provider returned that link.
+    /// The URL extra for `label`, skipping text extras.
     pub fn link(&self, label: &str) -> Option<&str> {
-        self.links
+        self.extras
             .iter()
-            .find(|link| link.label == label)
-            .map(|link| link.url.as_str())
+            .find(|extra| extra.kind == UploadExtraKind::Url && extra.label == label)
+            .map(|extra| extra.value.as_str())
+    }
+
+    /// The text extra for `label`, skipping URL extras.
+    pub fn text(&self, label: &str) -> Option<&str> {
+        self.extras
+            .iter()
+            .find(|extra| extra.kind == UploadExtraKind::Text && extra.label == label)
+            .map(|extra| extra.value.as_str())
     }
 
     /// The URL for `label`, falling back to the first canonical URL.

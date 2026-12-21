@@ -18,11 +18,11 @@ use reqwest::Client;
 use serde::Deserialize;
 use serde_json::Value;
 use upio_core::error::UploadError;
+use upio_core::extras::{DIRECT, NAME, SIZE, THUMBNAIL};
 use upio_core::filesize::FileSize;
 use upio_core::http::{map_io_error, map_reqwest_error};
-use upio_core::links::{DIRECT, THUMBNAIL};
 use upio_core::service::{
-    BuildError, DownloadDef, EndpointField, ServiceDef, ServiceField, ServiceLink,
+    BuildError, DownloadDef, EndpointField, ServiceDef, ServiceExtra, ServiceField,
 };
 use upio_core::types::{
     BoxedUploader, UploadResult, Uploader, UploaderCapabilities, UploaderEndpointConfig,
@@ -47,6 +47,8 @@ const DEFAULT_LIST_TITLE: &str = "Pixeldrain List";
 #[derive(Deserialize)]
 struct UploadInfo {
     id: Option<String>,
+    name: Option<String>,
+    size: Option<u64>,
     thumbnail_href: Option<String>,
 }
 
@@ -420,6 +422,12 @@ impl Uploader for PixeldrainUploader {
         if let Some(thumbnail) = info.thumbnail_href.and_then(|href| api_href(&href)) {
             result = result.with_link(THUMBNAIL, thumbnail);
         }
+        if let Some(name) = info.name.filter(|name| !name.trim().is_empty()) {
+            result = result.with_text(NAME, name);
+        }
+        if let Some(size) = info.size {
+            result = result.with_text(SIZE, size.to_string());
+        }
         Ok(result)
     }
 
@@ -539,9 +547,11 @@ const FIELDS: &[ServiceField] = &[
     ),
 ];
 
-const LINKS: &[ServiceLink] = &[
-    ServiceLink::new(DIRECT, "Direct file download URL"),
-    ServiceLink::new(THUMBNAIL, "Thumbnail image for media files when available"),
+const EXTRAS: &[ServiceExtra] = &[
+    ServiceExtra::url(DIRECT, "Direct file download URL"),
+    ServiceExtra::url(THUMBNAIL, "Thumbnail image for media files when available"),
+    ServiceExtra::text(NAME, "Stored filename"),
+    ServiceExtra::text(SIZE, "File size in bytes"),
 ];
 
 pub static PIXELDRAIN_SERVICE: ServiceDef = ServiceDef {
@@ -549,7 +559,7 @@ pub static PIXELDRAIN_SERVICE: ServiceDef = ServiceDef {
     display_name: "Pixeldrain",
     crate_name: env!("CARGO_PKG_NAME"),
     fields: FIELDS,
-    links: LINKS,
+    extras: EXTRAS,
     capabilities: PixeldrainUploader::CAPABILITIES,
     max_file_size: PixeldrainUploader::MAX_FILE_SIZE,
     build,
@@ -568,7 +578,7 @@ fn build(config: &UploaderEndpointConfig) -> Result<BoxedUploader, BuildError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use upio_core::types::UploadLink;
+    use upio_core::types::UploadExtra;
 
     #[test]
     fn every_file_kind_is_accepted() {
@@ -643,13 +653,13 @@ mod tests {
 
     #[test]
     fn direct_urls_point_at_the_file_api() {
-        let result = UploadResult::new(viewer_url("abc123"))
-            .with_link("direct", format!("{FILE_API}/abc123"));
+        let result =
+            UploadResult::new(viewer_url("abc123")).with_link(DIRECT, format!("{FILE_API}/abc123"));
         assert_eq!(result.urls, vec!["https://pixeldrain.com/u/abc123"]);
         assert_eq!(
-            result.links,
-            vec![UploadLink::new(
-                "direct",
+            result.extras,
+            vec![UploadExtra::url(
+                DIRECT,
                 "https://pixeldrain.com/api/file/abc123"
             )]
         );
@@ -661,24 +671,33 @@ mod tests {
             "success": true,
             "id": "abc123",
             "name": "clip.mp4",
+            "size": 5694837,
             "thumbnail_href": "/file/abc123/thumbnail"
         }))
         .unwrap();
-        let file_id = info.id.unwrap();
+        let file_id = info.id.clone().unwrap();
         let mut result = UploadResult::new(viewer_url(&file_id))
-            .with_link("direct", format!("{FILE_API}/{file_id}"));
-        if let Some(thumbnail) = info.thumbnail_href.and_then(|href| api_href(&href)) {
-            result = result.with_link("thumbnail", thumbnail);
+            .with_link(DIRECT, format!("{FILE_API}/{file_id}"));
+        if let Some(thumbnail) = info.thumbnail_href.clone().and_then(|href| api_href(&href)) {
+            result = result.with_link(THUMBNAIL, thumbnail);
+        }
+        if let Some(name) = info.name.clone().filter(|name| !name.trim().is_empty()) {
+            result = result.with_text(NAME, name);
+        }
+        if let Some(size) = info.size {
+            result = result.with_text(SIZE, size.to_string());
         }
         assert_eq!(result.urls, vec!["https://pixeldrain.com/u/abc123"]);
         assert_eq!(
-            result.links,
+            result.extras,
             vec![
-                UploadLink::new("direct", "https://pixeldrain.com/api/file/abc123"),
-                UploadLink::new(
-                    "thumbnail",
+                UploadExtra::url(DIRECT, "https://pixeldrain.com/api/file/abc123"),
+                UploadExtra::url(
+                    THUMBNAIL,
                     "https://pixeldrain.com/api/file/abc123/thumbnail"
                 ),
+                UploadExtra::text(NAME, "clip.mp4"),
+                UploadExtra::text(SIZE, "5694837"),
             ]
         );
     }

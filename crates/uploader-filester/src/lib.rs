@@ -3,11 +3,11 @@ use reqwest::Client;
 use serde::Deserialize;
 use serde_json::Value;
 use upio_core::error::UploadError;
+use upio_core::extras::{FILE_ID, SLUG, THUMBNAIL};
 use upio_core::filesize::FileSize;
 use upio_core::http::{map_reqwest_error, parse_json_response, tracked_file_part};
-use upio_core::links::THUMBNAIL;
 use upio_core::service::{
-    BuildError, DownloadDef, EndpointField, ServiceDef, ServiceField, ServiceLink,
+    BuildError, DownloadDef, EndpointField, ServiceDef, ServiceExtra, ServiceField,
 };
 use upio_core::types::{
     BoxedUploader, UploadResult, Uploader, UploaderCapabilities, UploaderEndpointConfig,
@@ -25,6 +25,7 @@ struct FilesterResponse {
     message: String,
     slug: String,
     url: Option<String>,
+    file_id: Option<i64>,
     thumbnail_url: Option<String>,
 }
 
@@ -62,13 +63,11 @@ fn parse_upload_response(
         });
     }
 
+    let slug = parsed.slug.trim().to_string();
     let canonical = parsed
         .url
         .filter(|url| !url.trim().is_empty())
-        .or_else(|| {
-            let slug = parsed.slug.trim();
-            (!slug.is_empty()).then(|| format!("https://filester.me/d/{slug}"))
-        })
+        .or_else(|| (!slug.is_empty()).then(|| format!("https://filester.me/d/{slug}")))
         .ok_or_else(|| UploadError {
             message: "filester response did not include a file URL".to_string(),
             status_code: Some(status_code),
@@ -77,6 +76,12 @@ fn parse_upload_response(
     let mut result = UploadResult::new(canonical).with_raw_response(raw_response);
     if let Some(thumbnail) = parsed.thumbnail_url.and_then(absolute_url) {
         result = result.with_link(THUMBNAIL, thumbnail);
+    }
+    if !slug.is_empty() {
+        result = result.with_text(SLUG, slug);
+    }
+    if let Some(file_id) = parsed.file_id {
+        result = result.with_text(FILE_ID, file_id.to_string());
     }
     Ok(result)
 }
@@ -329,17 +334,18 @@ const FIELDS: &[ServiceField] = &[
     ),
 ];
 
-const LINKS: &[ServiceLink] = &[ServiceLink::new(
-    THUMBNAIL,
-    "Thumbnail image for the uploaded file",
-)];
+const EXTRAS: &[ServiceExtra] = &[
+    ServiceExtra::url(THUMBNAIL, "Thumbnail image for the uploaded file"),
+    ServiceExtra::text(SLUG, "Share slug for the uploaded file"),
+    ServiceExtra::text(FILE_ID, "Numeric identifier of the uploaded file"),
+];
 
 pub static FILESTER_SERVICE: ServiceDef = ServiceDef {
     name: FilesterUploader::NAME,
     display_name: "Filester.me",
     crate_name: env!("CARGO_PKG_NAME"),
     fields: FIELDS,
-    links: LINKS,
+    extras: EXTRAS,
     capabilities: FilesterUploader::CAPABILITIES,
     max_file_size: FilesterUploader::MAX_FILE_SIZE,
     build,
@@ -356,7 +362,7 @@ fn build(config: &UploaderEndpointConfig) -> Result<BoxedUploader, BuildError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use upio_core::types::UploadLink;
+    use upio_core::types::UploadExtra;
 
     #[test]
     fn upload_response_uses_returned_url_and_thumbnail() {
@@ -371,11 +377,12 @@ mod tests {
         let result = parse_upload_response(json, 200).unwrap();
         assert_eq!(result.urls, vec!["https://filester.me/d/aBcDeFg"]);
         assert_eq!(
-            result.links,
-            vec![UploadLink::new(
-                "thumbnail",
-                "https://filester.me/t/thumb-uuid"
-            )]
+            result.extras,
+            vec![
+                UploadExtra::url(THUMBNAIL, "https://filester.me/t/thumb-uuid"),
+                UploadExtra::text(SLUG, "aBcDeFg"),
+                UploadExtra::text(FILE_ID, "12345"),
+            ]
         );
     }
 
@@ -388,6 +395,6 @@ mod tests {
         });
         let result = parse_upload_response(json, 200).unwrap();
         assert_eq!(result.urls, vec!["https://filester.me/d/aBcDeFg"]);
-        assert!(result.links.is_empty());
+        assert_eq!(result.extras, vec![UploadExtra::text(SLUG, "aBcDeFg")]);
     }
 }

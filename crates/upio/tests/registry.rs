@@ -180,26 +180,26 @@ fn field_schema_matches_builder_validation() {
 }
 
 #[test]
-fn service_link_metadata_is_complete() {
+fn service_extra_metadata_is_complete() {
     for id in UploaderId::ALL {
         let mut labels = std::collections::HashSet::new();
-        for link in id.links() {
+        for extra in id.extras() {
             assert!(
-                !link.label.is_empty(),
-                "{} has an empty link label",
+                !extra.label.is_empty(),
+                "{} has an empty extra label",
                 id.name()
             );
             assert!(
-                !link.description.is_empty(),
-                "{} link '{}' has no description",
+                !extra.description.is_empty(),
+                "{} extra '{}' has no description",
                 id.name(),
-                link.label
+                extra.label
             );
             assert!(
-                labels.insert(link.label),
-                "{} lists link '{}' more than once",
+                labels.insert(extra.label),
+                "{} lists extra '{}' more than once",
                 id.name(),
-                link.label
+                extra.label
             );
         }
     }

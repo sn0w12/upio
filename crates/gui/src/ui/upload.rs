@@ -479,8 +479,12 @@ fn outcome_lines(outcome: &ServiceOutcome, k: &Kit) -> El {
             lines = lines.child(url_line(line(label, first, k), url.clone(), k));
             first = false;
         }
-        for link in &outcome.links {
-            lines = lines.child(url_line(line(&link.label, false, k), link.url.clone(), k));
+        for extra in &outcome.extras {
+            lines = lines.child(url_line(
+                line(&extra.label, false, k),
+                extra.value.clone(),
+                k,
+            ));
         }
         if outcome.urls.is_empty() {
             lines =
