@@ -4,7 +4,7 @@ use serde::Deserialize;
 use upio_core::error::UploadError;
 use upio_core::filesize::FileSize;
 use upio_core::http::{map_reqwest_error, parse_json_response, tracked_file_part};
-use upio_core::service::{BuildError, Credential, DownloadDef, ServiceDef};
+use upio_core::service::{BuildError, DownloadDef, EndpointField, ServiceDef, ServiceField};
 use upio_core::types::{
     BoxedUploader, UploadResult, Uploader, UploaderCapabilities, UploaderEndpointConfig,
 };
@@ -182,15 +182,6 @@ impl Default for FilesterUploader {
 
 #[async_trait]
 impl Uploader for FilesterUploader {
-    async fn upload_file(
-        &self,
-        file_path: &str,
-        config: &UploaderEndpointConfig,
-    ) -> Result<UploadResult, UploadError> {
-        self.upload_file_with_progress(file_path, config, None)
-            .await
-    }
-
     async fn upload_file_with_progress(
         &self,
         file_path: &str,
@@ -288,12 +279,32 @@ const DOWNLOAD: Option<DownloadDef> = Some(download::FILESTER_DOWNLOAD);
 #[cfg(not(feature = "download"))]
 const DOWNLOAD: Option<DownloadDef> = None;
 
+const FIELDS: &[ServiceField] = &[
+    ServiceField::upload_optional(
+        EndpointField::Token,
+        "Account token",
+        "Optional account token",
+        "Optional. Used for authenticated API access.",
+    ),
+    ServiceField::download(
+        EndpointField::LinkPassword,
+        "Download link password",
+        "Folder password",
+        "Unlocks password-protected folders. A ?password= on a link takes precedence.",
+    ),
+    ServiceField::folder(
+        EndpointField::FolderId,
+        "Folder ID",
+        "Optional folder id",
+        "Default folder for uploads. Commands can target another folder with --folder-id or --folder-name.",
+    ),
+];
+
 pub static FILESTER_SERVICE: ServiceDef = ServiceDef {
     name: FilesterUploader::NAME,
     display_name: "Filester.me",
     crate_name: env!("CARGO_PKG_NAME"),
-    credential: Credential::OptionalToken,
-    supports_folders: true,
+    fields: FIELDS,
     capabilities: FilesterUploader::CAPABILITIES,
     max_file_size: FilesterUploader::MAX_FILE_SIZE,
     build,

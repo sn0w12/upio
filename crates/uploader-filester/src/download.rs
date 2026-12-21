@@ -711,7 +711,6 @@ fn direct_url(token: &DownloadToken) -> Result<Url, UpioError> {
 
 pub static FILESTER_DOWNLOAD: DownloadDef = DownloadDef {
     parse: parse_url,
-    credential: upio_core::Credential::OptionalToken,
     build,
 };
 

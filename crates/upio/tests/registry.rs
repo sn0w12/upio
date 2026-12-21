@@ -151,6 +151,35 @@ fn every_id_has_distinct_info() {
 }
 
 #[test]
+fn field_schema_matches_builder_validation() {
+    for id in UploaderId::ALL {
+        let def = id.def();
+        let endpoint = UploaderEndpointConfig::default();
+        let missing = def.missing_upload_credential(&endpoint).is_some();
+        let rejected = matches!(
+            build_uploader(*id, &endpoint),
+            Err(BuildError::MissingCredential(_))
+        );
+        assert_eq!(
+            missing,
+            rejected,
+            "{} field requirements and build validation disagree",
+            id.name()
+        );
+
+        let mut seen = std::collections::HashSet::new();
+        for field in def.fields {
+            assert!(
+                seen.insert(field.field.key()),
+                "{} lists '{}' more than once",
+                id.name(),
+                field.field.key()
+            );
+        }
+    }
+}
+
+#[test]
 fn build_bunkr_without_token_fails() {
     let id = UploaderId::from_name("bunkr").unwrap();
     let config = UploaderEndpointConfig::default();
@@ -234,8 +263,5 @@ fn build_fileditch_with_token_succeeds() {
         Err(e) => panic!("build failed: {}", e),
     };
     assert_eq!(uploader.name(), "fileditch");
-    assert_eq!(
-        id.def().credential,
-        upio::registry::Credential::OptionalToken
-    );
+    assert_eq!(id.def().auth_requirement(), upio::AuthRequirement::Optional);
 }

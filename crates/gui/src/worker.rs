@@ -1,12 +1,12 @@
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{Duration, Instant};
+use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 
 use futures::StreamExt;
 
 use rune::AppHandle;
-use upio::http::UploadProgress;
+use upio::http::{Throttle, UploadProgress};
 use upio::pipeline;
 use upio::registry::{self, UploaderId};
 use upio_config::Config;
@@ -161,9 +161,15 @@ async fn run_upload(
                 let handle_for_start = handle.clone();
                 handle_for_start.update(move |app, _| app.service_started(item, service));
 
-                let mut endpoint = config.endpoint_for(service.name());
-                let uploader = match registry::build_uploader(service, &endpoint) {
-                    Ok(uploader) => uploader,
+                let prepared = match registry::prepare_uploader(
+                    service,
+                    config.endpoint_for(service.name()),
+                    None,
+                    folder.as_deref(),
+                )
+                .await
+                {
+                    Ok(prepared) => prepared,
                     Err(error) => {
                         let message = error.to_string();
                         let handle = handle.clone();
@@ -173,21 +179,7 @@ async fn run_upload(
                         continue;
                     }
                 };
-
-                if let Some(name) = folder.as_deref() {
-                    match uploader.get_or_create_folder(name, &endpoint).await {
-                        Ok(Some(folder_id)) => endpoint.folder_id = Some(folder_id),
-                        Ok(None) => {}
-                        Err(error) => {
-                            let message = format!("folder '{name}': {error}");
-                            let handle = handle.clone();
-                            handle.update(move |app, _| {
-                                app.service_done(item, service, Vec::new(), Some(message), false)
-                            });
-                            continue;
-                        }
-                    }
-                }
+                let registry::PreparedUploader { uploader, endpoint } = prepared;
 
                 if stop.load(Ordering::SeqCst) {
                     let handle = handle.clone();
@@ -204,29 +196,14 @@ async fn run_upload(
                 }
 
                 let progress_handle = handle.clone();
-                let last = Arc::new(Mutex::new(None::<Instant>));
+                let throttle = Arc::new(Throttle::new(Duration::from_millis(100)));
                 let progress = UploadProgress::new(move |uploaded, total| {
-                    let now = Instant::now();
-                    let should_send = {
-                        let mut last = last.lock().unwrap_or_else(|poison| poison.into_inner());
-                        match *last {
-                            Some(previous)
-                                if now.duration_since(previous) < Duration::from_millis(100) =>
-                            {
-                                false
-                            }
-                            _ => {
-                                *last = Some(now);
-                                true
-                            }
-                        }
-                    };
-                    if should_send {
-                        let handle = progress_handle.clone();
-                        handle.update(move |app, _| {
-                            app.service_progress(item, service, uploaded, total)
-                        });
+                    if !throttle.ready() {
+                        return;
                     }
+                    let handle = progress_handle.clone();
+                    handle
+                        .update(move |app, _| app.service_progress(item, service, uploaded, total));
                 });
 
                 let path_text = path.to_string_lossy().into_owned();

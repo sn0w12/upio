@@ -12,8 +12,8 @@ use upio_core::http::UploadProgress;
 
 use upio_core::error::UploadError;
 use upio_core::filesize::FileSize;
-use upio_core::http::file_name_from_path;
-use upio_core::service::{BuildError, Credential, DownloadDef, ServiceDef};
+use upio_core::http::{file_name_from_path, map_io_error, map_reqwest_error};
+use upio_core::service::{BuildError, DownloadDef, EndpointField, ServiceDef, ServiceField};
 use upio_core::types::{
     BoxedUploader, UploadResult, Uploader, UploaderCapabilities, UploaderEndpointConfig,
 };
@@ -141,7 +141,7 @@ impl BunkrUploader {
             })
             .await?;
         let status = response.status();
-        let text = response.text().await.map_err(map_reqwest_err)?;
+        let text = response.text().await.map_err(map_reqwest_error)?;
         if !status.is_success() {
             return Err(UploadError {
                 message: format!("Token verification failed with status {}: {}", status, text),
@@ -177,7 +177,7 @@ impl BunkrUploader {
             })
             .await?;
         let status = response.status();
-        let text = response.text().await.map_err(map_reqwest_err)?;
+        let text = response.text().await.map_err(map_reqwest_error)?;
         if !status.is_success() {
             return Err(UploadError {
                 message: format!("Config fetch failed with status {}: {}", status, text),
@@ -222,7 +222,7 @@ impl BunkrUploader {
             })
             .await?;
         let status = response.status();
-        let text = response.text().await.map_err(map_reqwest_err)?;
+        let text = response.text().await.map_err(map_reqwest_error)?;
         if !status.is_success() {
             return Err(UploadError {
                 message: format!("Node fetch failed with status {}: {}", status, text),
@@ -386,7 +386,7 @@ impl BunkrUploader {
 
         if !response.status().is_success() {
             let status = response.status();
-            let text = response.text().await.map_err(map_reqwest_err)?;
+            let text = response.text().await.map_err(map_reqwest_error)?;
             return if record_failure {
                 Err(UploadError {
                     message: format!("Upload failed with status {}: {}", status, text),
@@ -397,7 +397,7 @@ impl BunkrUploader {
             };
         }
 
-        let text = response.text().await.map_err(map_reqwest_err)?;
+        let text = response.text().await.map_err(map_reqwest_error)?;
         let res: UploadResponse = serde_json::from_str(&text).map_err(|e| UploadError {
             message: format!("Failed to parse response: {}", e),
             status_code: None,
@@ -427,7 +427,7 @@ impl BunkrUploader {
         progress: Option<&UploadProgress>,
     ) -> Result<Option<String>, UploadError> {
         let server = self.server_config().await?;
-        let total_size = path.metadata().map_err(map_io_err)?.len();
+        let total_size = path.metadata().map_err(map_io_error)?.len();
         // Ceiling division in checked arithmetic; a zero chunk size is
         // rejected when the server config is fetched.
         let total_chunks = total_size
@@ -440,7 +440,7 @@ impl BunkrUploader {
         let file_name = file_name_from_path(&path.to_string_lossy());
         let uuid = Uuid::new_v4();
 
-        let mut file = tokio::fs::File::open(path).await.map_err(map_io_err)?;
+        let mut file = tokio::fs::File::open(path).await.map_err(map_io_error)?;
         let mut buf = Vec::with_capacity(server.chunk_size as usize);
         let mut uploaded_so_far = 0u64;
 
@@ -453,7 +453,7 @@ impl BunkrUploader {
                 let n = file
                     .read(&mut buf[total_read..])
                     .await
-                    .map_err(map_io_err)?;
+                    .map_err(map_io_error)?;
                 if n == 0 {
                     break;
                 }
@@ -507,7 +507,7 @@ impl BunkrUploader {
 
             if !response.status().is_success() {
                 let status = response.status();
-                let text = response.text().await.map_err(map_reqwest_err)?;
+                let text = response.text().await.map_err(map_reqwest_error)?;
                 if record_failure {
                     return Err(UploadError {
                         message: format!(
@@ -557,7 +557,7 @@ impl BunkrUploader {
 
         if !response.status().is_success() {
             let status = response.status();
-            let text = response.text().await.map_err(map_reqwest_err)?;
+            let text = response.text().await.map_err(map_reqwest_error)?;
             return if record_failure {
                 Err(UploadError {
                     message: format!("Finish chunks failed with status {}: {}", status, text),
@@ -568,7 +568,7 @@ impl BunkrUploader {
             };
         }
 
-        let text = response.text().await.map_err(map_reqwest_err)?;
+        let text = response.text().await.map_err(map_reqwest_error)?;
         let res: UploadResponse = serde_json::from_str(&text).map_err(|e| UploadError {
             message: format!("Failed to parse finish response: {}", e),
             status_code: None,
@@ -607,7 +607,7 @@ impl BunkrUploader {
             })
             .await?;
         let status = response.status();
-        let text = response.text().await.map_err(map_reqwest_err)?;
+        let text = response.text().await.map_err(map_reqwest_error)?;
         if !status.is_success() {
             return Err(UploadError {
                 message: format!("Albums fetch failed with status {}: {}", status, text),
@@ -659,7 +659,7 @@ impl BunkrUploader {
             })
             .await?;
         let status = response.status();
-        let text = response.text().await.map_err(map_reqwest_err)?;
+        let text = response.text().await.map_err(map_reqwest_error)?;
         if !status.is_success() {
             return Err(UploadError {
                 message: format!("Create album failed with status {}: {}", status, text),
@@ -692,15 +692,6 @@ impl BunkrUploader {
 impl Uploader for BunkrUploader {
     async fn init(&self) -> Result<(), UploadError> {
         self.server_config().await.map(|_| ())
-    }
-
-    async fn upload_file(
-        &self,
-        file_path: &str,
-        config: &UploaderEndpointConfig,
-    ) -> Result<UploadResult, UploadError> {
-        self.upload_file_with_progress(file_path, config, None)
-            .await
     }
 
     async fn upload_file_with_progress(
@@ -761,12 +752,26 @@ const DOWNLOAD: Option<DownloadDef> = Some(download::BUNKR_DOWNLOAD);
 #[cfg(not(feature = "download"))]
 const DOWNLOAD: Option<DownloadDef> = None;
 
+const FIELDS: &[ServiceField] = &[
+    ServiceField::upload_required(
+        EndpointField::Token,
+        "API token",
+        "Paste your Bunkr token",
+        "Required for uploads. Create one in your Bunkr account settings.",
+    ),
+    ServiceField::folder(
+        EndpointField::FolderId,
+        "Album ID",
+        "Optional album id",
+        "Default album for uploads. Commands can target another album with --folder-id or --folder-name.",
+    ),
+];
+
 pub static BUNKR_SERVICE: ServiceDef = ServiceDef {
     name: BunkrUploader::NAME,
     display_name: "Bunkr.cr",
     crate_name: env!("CARGO_PKG_NAME"),
-    credential: Credential::Token,
-    supports_folders: true,
+    fields: FIELDS,
     capabilities: BunkrUploader::CAPABILITIES,
     max_file_size: BunkrUploader::MAX_FILE_SIZE,
     build,
@@ -806,18 +811,4 @@ fn parse_size(size_str: &str) -> Result<u64, UploadError> {
         message: format!("Size '{}' overflows", size_str),
         status_code: None,
     })
-}
-
-fn map_reqwest_err(e: reqwest::Error) -> UploadError {
-    UploadError {
-        message: e.to_string(),
-        status_code: e.status().map(|s| s.as_u16()),
-    }
-}
-
-fn map_io_err(e: std::io::Error) -> UploadError {
-    UploadError {
-        message: e.to_string(),
-        status_code: None,
-    }
 }

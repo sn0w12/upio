@@ -21,5 +21,8 @@ pub use error::{UpioError, UploadError};
 pub use preprocess::{
     PreprocessConfig, PreprocessError, PreprocessRule, PreprocessStrategy, RuleTrigger,
 };
-pub use service::{BuildError, Credential, DownloadDef, ServiceDef};
+pub use service::{
+    AuthRequirement, BuildError, DownloadDef, EndpointField, FieldRole, ServiceDef, ServiceField,
+    ServiceSchema,
+};
 pub use types::*;

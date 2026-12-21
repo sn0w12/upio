@@ -7,7 +7,7 @@ use upio_core::error::UploadError;
 use upio_core::filesize::FileSize;
 use upio_core::http::counted_file_stream;
 use upio_core::http::{file_name_from_path, map_io_error, map_reqwest_error, parse_json_response};
-use upio_core::service::{BuildError, Credential, DownloadDef, ServiceDef};
+use upio_core::service::{BuildError, DownloadDef, EndpointField, ServiceDef, ServiceField};
 use upio_core::types::{
     BoxedUploader, UploadResult, Uploader, UploaderCapabilities, UploaderEndpointConfig,
 };
@@ -108,15 +108,6 @@ impl Default for FileditchUploader {
 
 #[async_trait]
 impl Uploader for FileditchUploader {
-    async fn upload_file(
-        &self,
-        file_path: &str,
-        config: &UploaderEndpointConfig,
-    ) -> Result<UploadResult, UploadError> {
-        self.upload_file_with_progress(file_path, config, None)
-            .await
-    }
-
     async fn upload_file_with_progress(
         &self,
         file_path: &str,
@@ -179,12 +170,18 @@ const DOWNLOAD: Option<DownloadDef> = Some(download::FILEDITCH_DOWNLOAD);
 #[cfg(not(feature = "download"))]
 const DOWNLOAD: Option<DownloadDef> = None;
 
+const FIELDS: &[ServiceField] = &[ServiceField::upload_optional(
+    EndpointField::Token,
+    "Login token",
+    "Optional Fileditch login token",
+    "Optional. Uploads made with it are listed in your account.",
+)];
+
 pub static FILEDITCH_SERVICE: ServiceDef = ServiceDef {
     name: FileditchUploader::NAME,
     display_name: "Fileditch",
     crate_name: env!("CARGO_PKG_NAME"),
-    credential: Credential::OptionalToken,
-    supports_folders: false,
+    fields: FIELDS,
     capabilities: FileditchUploader::CAPABILITIES,
     max_file_size: FileditchUploader::MAX_FILE_SIZE,
     build,

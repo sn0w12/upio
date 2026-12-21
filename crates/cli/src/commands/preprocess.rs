@@ -3,15 +3,14 @@ use std::path::Path;
 use anyhow::Result;
 
 use upio::registry::UploaderId;
-use upio_config::Settings;
 
+use super::load_config;
 use crate::output;
 
 /// Run the `preprocess check` command: report tool availability and validate
 /// the configured rules.
 pub fn run(config_path: Option<&Path>) -> Result<()> {
-    let settings = Settings::load_from_or_default(config_path)?;
-    let config = settings.extract()?;
+    let config = load_config(config_path)?;
 
     let tools = upio::preprocess::tools::available_tools()
         .into_iter()

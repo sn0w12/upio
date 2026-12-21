@@ -22,10 +22,11 @@
 //!
 //! #[async_trait]
 //! impl Uploader for Echo {
-//!     async fn upload_file(
+//!     async fn upload_file_with_progress(
 //!         &self,
 //!         file_path: &str,
 //!         _config: &UploaderEndpointConfig,
+//!         _progress: Option<upio::http::UploadProgress>,
 //!     ) -> Result<UploadResult, UploadError> {
 //!         Ok(UploadResult { urls: vec![file_path.to_string()], raw_response: None })
 //!     }

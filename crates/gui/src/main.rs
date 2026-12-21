@@ -11,6 +11,7 @@ use std::path::PathBuf;
 
 use rune::{App, AppSpec, Cx, El};
 use upio::registry::UploaderId;
+use upio::EndpointField;
 use upio_config::ConfigKey;
 
 use crate::app::{
@@ -58,9 +59,9 @@ const SCENES: &[Scene] = &[
     }),
     ("upload-plain", |s| {
         for key in [
-            ConfigKey::BunkrToken,
-            ConfigKey::PixeldrainToken,
-            ConfigKey::GoonboxUsername,
+            ConfigKey::service("bunkr", EndpointField::Token),
+            ConfigKey::service("pixeldrain", EndpointField::Token),
+            ConfigKey::service("goonbox", EndpointField::Username),
         ] {
             let _ = s.config.set_value(&key, "");
         }
@@ -70,7 +71,9 @@ const SCENES: &[Scene] = &[
         s.page = Page::Settings;
         s.settings_section = SettingsSection::Services;
         s.settings_service = UploaderId::from_name("bunkr").unwrap();
-        let _ = s.config.set_value(&ConfigKey::BunkrToken, "");
+        let _ = s
+            .config
+            .set_value(&ConfigKey::service("bunkr", EndpointField::Token), "");
     }),
     ("settings-appearance", |s| {
         s.page = Page::Settings;

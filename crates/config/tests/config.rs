@@ -1,7 +1,67 @@
 use std::io::Write;
 
-use upio_config::{Config, ConfigKey, Settings};
+use upio_config::{Config, ConfigKey, EndpointField, ServiceField, ServiceSchema, Settings};
 use upio_core::preprocess::{PreprocessConfig, PreprocessRule, PreprocessStrategy};
+
+fn schemas() -> Vec<ServiceSchema> {
+    const BUNKR: &[ServiceField] = &[
+        ServiceField::upload_required(EndpointField::Token, "Token", "", ""),
+        ServiceField::folder(EndpointField::FolderId, "Album", "", ""),
+    ];
+    const GOFILE: &[ServiceField] = &[
+        ServiceField::upload_optional(EndpointField::Token, "Token", "", ""),
+        ServiceField::folder(EndpointField::FolderId, "Folder", "", ""),
+        ServiceField::setting(EndpointField::Server, "Server", "", ""),
+        ServiceField::download(EndpointField::LinkPassword, "Password", "", ""),
+    ];
+    const FILEDITCH: &[ServiceField] = &[ServiceField::upload_optional(
+        EndpointField::Token,
+        "Token",
+        "",
+        "",
+    )];
+    const FILESTER: &[ServiceField] = &[
+        ServiceField::upload_optional(EndpointField::Token, "Token", "", ""),
+        ServiceField::folder(EndpointField::FolderId, "Folder", "", ""),
+        ServiceField::download(EndpointField::LinkPassword, "Password", "", ""),
+    ];
+    const GOONBOX: &[ServiceField] = &[
+        ServiceField::upload_required(EndpointField::Username, "Username", "", ""),
+        ServiceField::upload_required(EndpointField::Password, "Password", "", ""),
+        ServiceField::download(EndpointField::Token, "Key", "", ""),
+        ServiceField::folder(EndpointField::FolderId, "Album", "", ""),
+    ];
+    const PIXELDRAIN: &[ServiceField] = &[
+        ServiceField::upload_required(EndpointField::Token, "Key", "", ""),
+        ServiceField::folder(EndpointField::FolderId, "List", "", ""),
+    ];
+    vec![
+        ServiceSchema {
+            name: "bunkr",
+            fields: BUNKR,
+        },
+        ServiceSchema {
+            name: "gofile",
+            fields: GOFILE,
+        },
+        ServiceSchema {
+            name: "fileditch",
+            fields: FILEDITCH,
+        },
+        ServiceSchema {
+            name: "filester",
+            fields: FILESTER,
+        },
+        ServiceSchema {
+            name: "goonbox",
+            fields: GOONBOX,
+        },
+        ServiceSchema {
+            name: "pixeldrain",
+            fields: PIXELDRAIN,
+        },
+    ]
+}
 
 #[test]
 fn save_and_load_roundtrip() {
@@ -10,7 +70,7 @@ fn save_and_load_roundtrip() {
 
     let mut config = Config::default();
     config.global.disabled_uploaders = vec!["filester".to_string()];
-    config.bunkr = Some(Default::default());
+    config.service_mut("bunkr");
 
     config.to_file(&path).unwrap();
     let loaded = Config::from_file(&path).unwrap();
@@ -19,7 +79,7 @@ fn save_and_load_roundtrip() {
         loaded.global.disabled_uploaders,
         vec!["filester".to_string()]
     );
-    assert!(loaded.bunkr.is_some());
+    assert!(loaded.service("bunkr").is_some());
 }
 
 #[test]
@@ -28,7 +88,7 @@ fn missing_file_is_an_error() {
     let path = dir.path().join("does-not-exist.toml");
 
     assert!(Config::from_file(&path).is_err());
-    assert!(Config::default().bunkr.is_none());
+    assert!(Config::default().service("bunkr").is_none());
 }
 
 #[test]
@@ -55,7 +115,10 @@ fn preprocess_rules_parse_from_toml() {
         .unwrap();
 
     let config = Config::from_file(&path).unwrap();
-    let bunkr = config.bunkr.expect("bunkr section parsed");
+    let bunkr = config
+        .service("bunkr")
+        .cloned()
+        .expect("bunkr section parsed");
 
     assert_eq!(bunkr.token.as_deref(), Some("abc"));
     assert_eq!(bunkr.folder_id.as_deref(), Some("123"));
@@ -74,7 +137,7 @@ fn preprocess_rules_parse_from_toml() {
 fn get_and_set_values() {
     let mut config = Config::default();
 
-    let token = ConfigKey::BunkrToken;
+    let token = ConfigKey::service("bunkr", EndpointField::Token);
     assert_eq!(config.get_value(&token), "");
     config.set_value(&token, "sekret").unwrap();
     assert_eq!(config.get_value(&token), "sekret");
@@ -86,9 +149,14 @@ fn get_and_set_values() {
     config.set_value(&disabled, "bunkr, gofile").unwrap();
     assert_eq!(config.get_value(&disabled), "bunkr, gofile");
 
-    assert!(config.set_value(&ConfigKey::FilesterFolderId, "7").is_ok());
+    assert!(config
+        .set_value(
+            &ConfigKey::service("filester", EndpointField::FolderId),
+            "7"
+        )
+        .is_ok());
     assert_eq!(
-        config.filester.as_ref().unwrap().folder_id.as_deref(),
+        config.service("filester").unwrap().folder_id.as_deref(),
         Some("7")
     );
 }
@@ -97,30 +165,31 @@ fn get_and_set_values() {
 fn download_credentials_are_typed_secrets() {
     let mut config = Config::default();
 
-    config
-        .set_value(&ConfigKey::GofileLinkPassword, "a b")
-        .unwrap();
+    let gofile_password = ConfigKey::service("gofile", EndpointField::LinkPassword);
+    config.set_value(&gofile_password, "a b").unwrap();
     assert_eq!(
-        config.gofile.as_ref().unwrap().link_password.as_deref(),
+        config.service("gofile").unwrap().link_password.as_deref(),
         Some("a b")
     );
-    assert!(ConfigKey::GofileLinkPassword.is_secret());
+    assert!(gofile_password.is_secret());
 
+    let filester_password = ConfigKey::service("filester", EndpointField::LinkPassword);
     config
-        .set_value(&ConfigKey::FilesterLinkPassword, "folder password")
+        .set_value(&filester_password, "folder password")
         .unwrap();
     assert_eq!(
-        config.filester.as_ref().unwrap().link_password.as_deref(),
+        config.service("filester").unwrap().link_password.as_deref(),
         Some("folder password")
     );
-    assert!(ConfigKey::FilesterLinkPassword.is_secret());
+    assert!(filester_password.is_secret());
 
-    config.set_value(&ConfigKey::GoonboxToken, "key").unwrap();
+    let goonbox_token = ConfigKey::service("goonbox", EndpointField::Token);
+    config.set_value(&goonbox_token, "key").unwrap();
     assert_eq!(
-        config.goonbox.as_ref().unwrap().token.as_deref(),
+        config.service("goonbox").unwrap().token.as_deref(),
         Some("key")
     );
-    assert!(ConfigKey::GoonboxToken.is_secret());
+    assert!(goonbox_token.is_secret());
 }
 
 #[test]
@@ -203,7 +272,7 @@ fn serializing_omits_inherited_preprocess() {
     config.preprocess.rules.push(PreprocessRule::new(
         PreprocessStrategy::by_id("wrap_zip").unwrap(),
     ));
-    config.bunkr = Some(Default::default());
+    config.service_mut("bunkr");
 
     let toml = config.to_toml().unwrap();
     assert!(toml.contains("[preprocess]"));
@@ -282,7 +351,7 @@ fn rules_parse_strategy_and_params() {
         .unwrap();
 
     let config = Config::from_file(&path).unwrap();
-    let bunkr = config.bunkr.expect("bunkr parsed");
+    let bunkr = config.service("bunkr").cloned().expect("bunkr parsed");
     let preprocess = bunkr.preprocess.expect("preprocess parsed");
 
     assert!(preprocess.enabled);
@@ -300,12 +369,14 @@ fn rules_parse_strategy_and_params() {
 
 #[test]
 fn config_key_parse_display_roundtrip() {
-    for &key in ConfigKey::ALL {
-        let parsed: ConfigKey = key.as_str().parse().unwrap();
+    let schemas = schemas();
+    for key in ConfigKey::all(&schemas) {
+        let parsed = ConfigKey::parse(&key.as_str(), &schemas).unwrap();
         assert_eq!(parsed, key);
         assert_eq!(key.to_string(), key.as_str());
     }
-    assert!("bogus.key".parse::<ConfigKey>().is_err());
+    assert!(ConfigKey::parse("bogus.key", &schemas).is_err());
+    assert!(ConfigKey::parse("fileditch.folder_id", &schemas).is_err());
 }
 
 #[test]
@@ -316,7 +387,7 @@ fn settings_missing_file_yields_defaults() {
     let settings = Settings::load_from(&path).unwrap();
     let config = settings.extract().unwrap();
 
-    assert!(config.bunkr.is_none());
+    assert!(config.service("bunkr").is_none());
     assert!(config.global.disabled_uploaders.is_empty());
 }
 
@@ -330,18 +401,105 @@ fn settings_layers_file_then_env_then_override() {
 
     let mut settings = Settings::load_from(&path).unwrap();
     let config = settings.extract().unwrap();
-    assert_eq!(config.bunkr.unwrap().token.as_deref(), Some("from-file"));
-    assert_eq!(config.gofile.unwrap().token.as_deref(), Some("from-env"));
+    assert_eq!(
+        config.service("bunkr").unwrap().token.as_deref(),
+        Some("from-file")
+    );
+    assert_eq!(
+        config.service("gofile").unwrap().token.as_deref(),
+        Some("from-env")
+    );
 
     // Explicit overrides win over env.
     settings.override_str("gofile.token", "from-override");
     let config = settings.extract().unwrap();
     assert_eq!(
-        config.gofile.unwrap().token.as_deref(),
+        config.service("gofile").unwrap().token.as_deref(),
         Some("from-override")
     );
 
     std::env::remove_var("UPIO_GOFILE_TOKEN");
+}
+
+#[test]
+fn settings_env_keeps_underscores_in_key_names() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("nope.toml");
+
+    std::env::set_var("UPIO_GOFILE_FOLDER_ID", "folder-1");
+    std::env::set_var("UPIO_GOFILE_LINK_PASSWORD", "secret");
+    std::env::set_var("UPIO_GLOBAL_DOWNLOAD_OUTPUT_DIR", "downloads");
+    std::env::set_var("UPIO_GLOBAL_DOWNLOAD_CONCURRENCY", "2");
+    std::env::set_var("UPIO_GLOBAL_DOWNLOAD_RESUME", "false");
+    std::env::set_var("UPIO_GLOBAL_DISABLED_UPLOADERS", "bunkr, filester");
+
+    let config = Settings::load_from(&path).unwrap().extract().unwrap();
+    assert_eq!(
+        config.service("gofile").unwrap().folder_id.as_deref(),
+        Some("folder-1")
+    );
+    assert_eq!(
+        config.service("gofile").unwrap().link_password.as_deref(),
+        Some("secret")
+    );
+    assert_eq!(
+        config.global.download.output_dir.as_deref(),
+        Some(std::path::Path::new("downloads"))
+    );
+    assert_eq!(config.global.download.concurrency, 2);
+    assert!(!config.global.download.resume);
+    assert_eq!(
+        config.global.disabled_uploaders,
+        vec!["bunkr".to_string(), "filester".to_string()]
+    );
+
+    for name in [
+        "UPIO_GOFILE_FOLDER_ID",
+        "UPIO_GOFILE_LINK_PASSWORD",
+        "UPIO_GLOBAL_DOWNLOAD_OUTPUT_DIR",
+        "UPIO_GLOBAL_DOWNLOAD_CONCURRENCY",
+        "UPIO_GLOBAL_DOWNLOAD_RESUME",
+        "UPIO_GLOBAL_DISABLED_UPLOADERS",
+    ] {
+        std::env::remove_var(name);
+    }
+}
+
+#[test]
+fn redacted_masks_service_secrets_only() {
+    let mut config = Config::default();
+    config
+        .set_value(
+            &ConfigKey::service("gofile", EndpointField::Token),
+            "token-secret",
+        )
+        .unwrap();
+    config
+        .set_value(
+            &ConfigKey::service("gofile", EndpointField::Server),
+            "store4",
+        )
+        .unwrap();
+    config
+        .set_value(
+            &ConfigKey::service("goonbox", EndpointField::Password),
+            "pass-secret",
+        )
+        .unwrap();
+
+    let redacted = config.redacted();
+    assert_eq!(
+        redacted.service("gofile").unwrap().token.as_deref(),
+        Some("[REDACTED]")
+    );
+    assert_eq!(
+        redacted.service("gofile").unwrap().server.as_deref(),
+        Some("store4")
+    );
+    assert_eq!(
+        redacted.service("goonbox").unwrap().password.as_deref(),
+        Some("[REDACTED]")
+    );
 }
 
 #[test]
@@ -370,8 +528,10 @@ fn settings_extract_inner() {
 
 #[test]
 fn save_strips_null_params() {
-    let config = Config {
-        bunkr: Some(upio_core::UploaderEndpointConfig {
+    let mut config = Config::default();
+    config.services.insert(
+        "bunkr".to_string(),
+        upio_core::UploaderEndpointConfig {
             preprocess: Some(PreprocessConfig {
                 enabled: true,
                 rules: vec![PreprocessRule {
@@ -382,9 +542,8 @@ fn save_strips_null_params() {
                 }],
             }),
             ..Default::default()
-        }),
-        ..Default::default()
-    };
+        },
+    );
 
     let toml = config.to_toml().expect("nulls must be stripped on save");
     assert!(
@@ -394,7 +553,8 @@ fn save_strips_null_params() {
 
     let reparsed: Config = toml::from_str(&toml).unwrap();
     let preprocess = reparsed
-        .bunkr
+        .service("bunkr")
+        .cloned()
         .unwrap()
         .preprocess
         .expect("override survives the roundtrip");
@@ -426,13 +586,12 @@ fn to_file_roundtrips_through_atomic_write() {
     let path = dir.path().join("config.toml");
 
     let mut config = upio_config::Config::default();
-    config
-        .set_value(&upio_config::ConfigKey::BunkrToken, "abc")
-        .unwrap();
+    let key = ConfigKey::service("bunkr", EndpointField::Token);
+    config.set_value(&key, "abc").unwrap();
     config.to_file(&path).unwrap();
 
     let loaded = upio_config::Config::from_file(&path).unwrap();
-    assert_eq!(loaded.get_value(&upio_config::ConfigKey::BunkrToken), "abc");
+    assert_eq!(loaded.get_value(&key), "abc");
 }
 
 #[test]
@@ -456,17 +615,17 @@ fn is_uploader_enabled_matches_exact_names_only() {
 
 #[test]
 fn fileditch_token_key_is_a_secret_credential() {
-    let key = "fileditch.token"
-        .parse::<upio_config::ConfigKey>()
-        .expect("fileditch.token is a config key");
-    assert!(ConfigKey::ALL.contains(&key));
+    let schemas = schemas();
+    let key =
+        ConfigKey::parse("fileditch.token", &schemas).expect("fileditch.token is a config key");
+    assert!(ConfigKey::all(&schemas).contains(&key));
     assert_eq!(key.as_str(), "fileditch.token");
     assert!(key.is_secret());
 
     let mut config = Config::default();
     config.set_value(&key, "login-token").unwrap();
     assert_eq!(
-        config.fileditch.as_ref().unwrap().token.as_deref(),
+        config.service("fileditch").unwrap().token.as_deref(),
         Some("login-token")
     );
     assert_eq!(config.get_value(&key), "login-token");

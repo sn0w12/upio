@@ -4,13 +4,10 @@ use std::process::ExitCode;
 fn main() -> ExitCode {
     let check = std::env::args().skip(1).any(|arg| arg == "--check");
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let targets = [
-        (root.join("README.md"), &["services"][..]),
-        (root.join("docs/preprocessing.md"), &["strategies"][..]),
-    ];
 
     let mut failed = false;
-    for (path, blocks) in targets {
+    for (relative, blocks) in upio::docs::TARGETS {
+        let path = root.join(relative);
         if let Err(error) = sync_file(&path, blocks, check) {
             eprintln!("{error}");
             failed = true;

@@ -9,9 +9,14 @@ use std::hash::{Hash, Hasher};
 
 use upio_core::filesize::FileSize;
 use upio_core::types::{UploaderCapabilities, UploaderEndpointConfig};
-use upio_core::{BoxedDownloader, BoxedUploader, DownloadDef};
+use upio_core::{BoxedDownloader, BoxedUploader, DownloadDef, UploadError};
 
-pub use upio_core::{BuildError, Credential, ServiceDef};
+pub use upio_core::{BuildError, ServiceDef, ServiceSchema};
+
+/// Configuration schemas for every compiled-in service, in registry order.
+pub fn service_schemas() -> Vec<ServiceSchema> {
+    UploaderId::ALL.iter().map(|id| id.def().schema()).collect()
+}
 
 /// A handle to one compiled-in service.
 ///
@@ -21,21 +26,9 @@ pub use upio_core::{BuildError, Credential, ServiceDef};
 pub struct UploaderId(&'static ServiceDef);
 
 impl UploaderId {
-    /// Every compiled-in uploader in a stable order.
-    pub const ALL: &'static [UploaderId] = &[
-        #[cfg(feature = "bunkr")]
-        UploaderId(&uploader_bunkr::BUNKR_SERVICE),
-        #[cfg(feature = "gofile")]
-        UploaderId(&uploader_gofile::GOFILE_SERVICE),
-        #[cfg(feature = "fileditch")]
-        UploaderId(&uploader_fileditch::FILEDITCH_SERVICE),
-        #[cfg(feature = "filester")]
-        UploaderId(&uploader_filester::FILESTER_SERVICE),
-        #[cfg(feature = "goonbox")]
-        UploaderId(&uploader_goonbox::GOONBOX_SERVICE),
-        #[cfg(feature = "pixeldrain")]
-        UploaderId(&uploader_pixeldrain::PIXELDRAIN_SERVICE),
-    ];
+    pub(crate) const fn new(def: &'static ServiceDef) -> Self {
+        Self(def)
+    }
 
     pub fn def(self) -> &'static ServiceDef {
         self.0
@@ -171,4 +164,63 @@ pub fn build_downloader(
             id.name()
         ))),
     }
+}
+
+pub struct PreparedUploader {
+    pub uploader: BoxedUploader,
+    pub endpoint: UploaderEndpointConfig,
+}
+
+#[derive(Debug)]
+pub enum PrepareError {
+    Build(BuildError),
+    Folder(UploadError),
+    MissingFolder {
+        service: &'static str,
+        folder: String,
+    },
+}
+
+impl fmt::Display for PrepareError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Build(error) => error.fmt(f),
+            Self::Folder(error) => write!(f, "folder lookup: {error}"),
+            Self::MissingFolder { service, folder } => {
+                write!(f, "folder '{folder}' not found for '{service}'")
+            }
+        }
+    }
+}
+
+impl std::error::Error for PrepareError {}
+
+/// Build an uploader and resolve an optional destination folder.
+///
+/// `folder_id` overrides any folder already in `endpoint`; `folder_name` is
+/// resolved (or created) after the uploader is built. A service that reports
+/// no folder support for a requested name is an error, not a silent fallback.
+pub async fn prepare_uploader(
+    id: UploaderId,
+    mut endpoint: UploaderEndpointConfig,
+    folder_id: Option<&str>,
+    folder_name: Option<&str>,
+) -> Result<PreparedUploader, PrepareError> {
+    if let Some(folder_id) = folder_id {
+        endpoint.folder_id = Some(folder_id.to_string());
+    }
+    let uploader = build_uploader(id, &endpoint).map_err(PrepareError::Build)?;
+    if let Some(folder) = folder_name {
+        match uploader.get_or_create_folder(folder, &endpoint).await {
+            Ok(Some(folder_id)) => endpoint.folder_id = Some(folder_id),
+            Ok(None) => {
+                return Err(PrepareError::MissingFolder {
+                    service: id.name(),
+                    folder: folder.to_string(),
+                })
+            }
+            Err(error) => return Err(PrepareError::Folder(error)),
+        }
+    }
+    Ok(PreparedUploader { uploader, endpoint })
 }

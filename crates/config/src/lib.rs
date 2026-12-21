@@ -9,7 +9,7 @@
 //!   file (`Config::from_file`, `Config::to_file`, `ConfigKey`).
 //! - [`Settings`] a figment-backed layered reader for running. Layers are
 //!   merged with later layers taking precedence: the config file, then
-//!   `UPIO_*` environment variables (`UPIO_BUNKR_TOKEN` →
+//!   `UPIO_*` environment variables (`UPIO_BUNKR_TOKEN` sets
 //!   `bunkr.token`), then any explicit overrides.
 //!
 //! # Layering from another consumer
@@ -40,4 +40,6 @@ pub use config::{
 pub use error::ConfigError;
 pub use key::ConfigKey;
 pub use settings::Settings;
-pub use upio_core::UploaderEndpointConfig;
+pub use upio_core::{
+    EndpointField, FieldRole, ServiceField, ServiceSchema, UploaderEndpointConfig,
+};

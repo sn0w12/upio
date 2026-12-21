@@ -51,10 +51,11 @@ impl Uploader for FakeUploader {
         Ok(())
     }
 
-    async fn upload_file(
+    async fn upload_file_with_progress(
         &self,
         file_path: &str,
         _config: &UploaderEndpointConfig,
+        _progress: Option<upio::http::UploadProgress>,
     ) -> Result<UploadResult, UploadError> {
         self.uploaded.lock().unwrap().push(file_path.to_string());
         if self.fail {

@@ -45,20 +45,12 @@ any of them. The pipeline calls `init()` before every upload, plain and
 preprocessed alike, so token verification happens exactly once per file and a
 failed init performs zero upload calls.
 
-Constructors are synchronous. Network setup happens in `init()`:
-
-- `BunkrUploader::with_token(token)`, requires a token.
-- `GoFileUploader::new()` or `GoFileUploader::with_token(token)`, token optional.
-- `FileditchUploader::new()` or `FileditchUploader::with_token(token)`, token
-  optional.
-- `FilesterUploader::new()` or `FilesterUploader::with_token(token)`, token optional.
-- `PixeldrainUploader::new()` or `PixeldrainUploader::with_token(token)`,
-  token required; Pixeldrain rejects anonymous uploads.
-- `GoonboxUploader::new(username, password)`. Uploads use an account, not a
-  token: GoonBox has no browser-free write API, so `init()` signs in and
-  solves the site's Cloudflare challenge with a real Chrome. On a headless
-  Linux server, install Xvfb (`apt install xvfb`); upio starts it
-  automatically when `DISPLAY` is unset.
+Constructors are synchronous. Network setup happens in `init()`. Each
+uploader's constructor is part of its own crate, and `ServiceDef::fields`
+describes its configuration keys. GoonBox uses an account rather than a token:
+`init()` signs in and solves the site's Cloudflare challenge with a real
+Chrome. On a headless Linux server, install Xvfb (`apt install xvfb`); upio
+starts it automatically when `DISPLAY` is unset.
 
 Uploaders declare what they accept via `capabilities()` (video, image, audio,
 archives, arbitrary files) and their maximum file size via `max_file_size()`;
@@ -66,14 +58,13 @@ both drive preprocessing. The `Uploader` trait also exposes
 `get_or_create_folder(folder_name, config)`, which resolves a folder by name
 and creates it when it does not exist. The `config` argument supplies per-call
 settings such as a token that differs from the one the uploader was built
-with; GoFile, Fileditch, and Filester fall back from `config.token` to their
-own stored credential. Bunkr, GoFile, Filester, GoonBox, and Pixeldrain
-implement folder resolution; others report no folder support.
+with.
 
 When you don't want to construct an uploader by hand, use the `upio::registry`
 module. It is the single source of truth for known uploaders: `UploaderId`
-enumerates them and `registry::build_uploader(id, config)` builds one from an
-endpoint config, the same path the CLI uses.
+enumerates them, `registry::build_uploader(id, config)` builds one from an
+endpoint config, and `registry::prepare_uploader` also resolves an optional
+folder. Both are the same paths the CLI and GUI use.
 
 Downloads use the `Downloader` trait. A service implements `resolve` to turn a
 share URL into a tree of files, and the shared engine handles naming,

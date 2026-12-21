@@ -1,3 +1,6 @@
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
 use reqwest::multipart::Part;
 use serde_json::Value;
 
@@ -108,6 +111,37 @@ impl TransferProgress {
 
 /// The original name for [`TransferProgress`], kept for source compatibility.
 pub type UploadProgress = TransferProgress;
+
+/// Rate limiter for progress callbacks so UI updates stay bounded.
+pub struct Throttle {
+    interval: Duration,
+    last: Mutex<Option<Instant>>,
+}
+
+impl Throttle {
+    pub fn new(interval: Duration) -> Self {
+        Self {
+            interval,
+            last: Mutex::new(None),
+        }
+    }
+
+    /// Returns true when enough time has passed since the last emission.
+    pub fn ready(&self) -> bool {
+        let now = Instant::now();
+        let mut last = self
+            .last
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        match *last {
+            Some(previous) if now.duration_since(previous) < self.interval => false,
+            _ => {
+                *last = Some(now);
+                true
+            }
+        }
+    }
+}
 
 /// Wrap a tokio file in a byte-counting stream that reports progress through
 /// `progress` (if any) as chunks are read.

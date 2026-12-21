@@ -20,7 +20,7 @@ use serde_json::Value;
 use upio_core::error::UploadError;
 use upio_core::filesize::FileSize;
 use upio_core::http::{map_io_error, map_reqwest_error};
-use upio_core::service::{BuildError, Credential, DownloadDef, ServiceDef};
+use upio_core::service::{BuildError, DownloadDef, EndpointField, ServiceDef, ServiceField};
 use upio_core::types::{
     BoxedUploader, UploadResult, Uploader, UploaderCapabilities, UploaderEndpointConfig,
 };
@@ -353,15 +353,6 @@ fn viewer_url(file_id: &str) -> String {
 
 #[async_trait]
 impl Uploader for PixeldrainUploader {
-    async fn upload_file(
-        &self,
-        file_path: &str,
-        config: &UploaderEndpointConfig,
-    ) -> Result<UploadResult, UploadError> {
-        self.upload_file_with_progress(file_path, config, None)
-            .await
-    }
-
     async fn upload_file_with_progress(
         &self,
         file_path: &str,
@@ -509,12 +500,26 @@ const DOWNLOAD: Option<DownloadDef> = Some(download::PIXELDRAIN_DOWNLOAD);
 #[cfg(not(feature = "download"))]
 const DOWNLOAD: Option<DownloadDef> = None;
 
+const FIELDS: &[ServiceField] = &[
+    ServiceField::upload_required(
+        EndpointField::Token,
+        "API key",
+        "Paste your Pixeldrain API key",
+        "Required for uploads. Create one on the Pixeldrain API keys page.",
+    ),
+    ServiceField::folder(
+        EndpointField::FolderId,
+        "List ID",
+        "Optional list id",
+        "Default list for uploads. Commands can target another list with --folder-id or --folder-name.",
+    ),
+];
+
 pub static PIXELDRAIN_SERVICE: ServiceDef = ServiceDef {
     name: PixeldrainUploader::NAME,
     display_name: "Pixeldrain",
     crate_name: env!("CARGO_PKG_NAME"),
-    credential: Credential::Token,
-    supports_folders: true,
+    fields: FIELDS,
     capabilities: PixeldrainUploader::CAPABILITIES,
     max_file_size: PixeldrainUploader::MAX_FILE_SIZE,
     build,

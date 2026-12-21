@@ -26,7 +26,7 @@ use tokio::sync::RwLock;
 use upio_core::error::UploadError;
 use upio_core::filesize::FileSize;
 use upio_core::http::{map_reqwest_error, tracked_file_part};
-use upio_core::service::{BuildError, Credential, DownloadDef, ServiceDef};
+use upio_core::service::{BuildError, DownloadDef, EndpointField, ServiceDef, ServiceField};
 use upio_core::types::{
     BoxedUploader, UploadResult, Uploader, UploaderCapabilities, UploaderEndpointConfig,
 };
@@ -183,15 +183,6 @@ fn default_profile_dir() -> PathBuf {
 impl Uploader for GoonboxUploader {
     async fn init(&self) -> Result<(), UploadError> {
         self.ensure_session().await
-    }
-
-    async fn upload_file(
-        &self,
-        file_path: &str,
-        config: &UploaderEndpointConfig,
-    ) -> Result<UploadResult, UploadError> {
-        self.upload_file_with_progress(file_path, config, None)
-            .await
     }
 
     async fn upload_file_with_progress(
@@ -429,12 +420,38 @@ const DOWNLOAD: Option<DownloadDef> = Some(download::GOONBOX_DOWNLOAD);
 #[cfg(not(feature = "download"))]
 const DOWNLOAD: Option<DownloadDef> = None;
 
+const FIELDS: &[ServiceField] = &[
+    ServiceField::upload_required(
+        EndpointField::Username,
+        "Username",
+        "GoonBox username",
+        "Required for uploads.",
+    ),
+    ServiceField::upload_required(
+        EndpointField::Password,
+        "Password",
+        "GoonBox password",
+        "Required for uploads. The captcha is solved automatically.",
+    ),
+    ServiceField::download(
+        EndpointField::Token,
+        "API key",
+        "Optional read-only API key",
+        "Optional. Reads link-only albums and images for downloads.",
+    ),
+    ServiceField::folder(
+        EndpointField::FolderId,
+        "Album ID",
+        "Optional album encoded_id",
+        "Default album for uploads. Commands can target another album with --folder-id or --folder-name.",
+    ),
+];
+
 pub static GOONBOX_SERVICE: ServiceDef = ServiceDef {
     name: GoonboxUploader::NAME,
     display_name: "GoonBox",
     crate_name: env!("CARGO_PKG_NAME"),
-    credential: Credential::Account,
-    supports_folders: true,
+    fields: FIELDS,
     capabilities: GoonboxUploader::CAPABILITIES,
     max_file_size: GoonboxUploader::MAX_FILE_SIZE,
     build,

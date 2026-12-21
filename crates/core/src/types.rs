@@ -168,22 +168,19 @@ pub trait Uploader: Send + Sync {
         &self,
         file_path: &str,
         config: &UploaderEndpointConfig,
-    ) -> Result<UploadResult, UploadError>;
+    ) -> Result<UploadResult, UploadError> {
+        self.upload_file_with_progress(file_path, config, None)
+            .await
+    }
 
-    /// Upload with optional byte-level progress reporting.
-    ///
-    /// The default delegates to [`Uploader::upload_file`] and ignores
-    /// progress; streaming uploaders override this to emit cumulative
-    /// `(uploaded_bytes, total_bytes)` while the request body is sent.
+    /// Upload a single file, emitting cumulative `(uploaded_bytes, total_bytes)`
+    /// through `progress` when a streaming request body is used.
     async fn upload_file_with_progress(
         &self,
         file_path: &str,
         config: &UploaderEndpointConfig,
         progress: Option<crate::http::UploadProgress>,
-    ) -> Result<UploadResult, UploadError> {
-        let _ = progress;
-        self.upload_file(file_path, config).await
-    }
+    ) -> Result<UploadResult, UploadError>;
 
     /// Resolve `folder_name` to a folder ID, creating the folder if it does
     /// not already exist. Returns `None` when the service does not support

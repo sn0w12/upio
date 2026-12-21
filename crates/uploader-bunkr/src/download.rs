@@ -470,7 +470,6 @@ fn decode_entities(value: &str) -> String {
 
 pub static BUNKR_DOWNLOAD: DownloadDef = DownloadDef {
     parse: parse_url,
-    credential: upio_core::Credential::OptionalToken,
     build,
 };
 

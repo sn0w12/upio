@@ -9,120 +9,12 @@ use upio::filesize::FileSize;
 use upio::preprocess::tools::Tool;
 use upio::preprocess::{PreprocessStrategy, STRATEGIES};
 use upio::registry::UploaderId;
+use upio::ServiceField;
 use upio_config::{Config, ConfigKey};
 
 use crate::app::{App, GuiPrefs, Page, SettingsSection};
 
 use super::{notice, theme_picker};
-
-struct FieldSpec {
-    key: ConfigKey,
-    label: &'static str,
-    placeholder: &'static str,
-    help: &'static str,
-    secret: bool,
-}
-
-static BUNKR_FIELDS: &[FieldSpec] = &[FieldSpec {
-    key: ConfigKey::BunkrToken,
-    label: "API token",
-    placeholder: "Paste your Bunkr token",
-    help: "Required for uploads. Create one in your Bunkr account settings.",
-    secret: true,
-}];
-
-static GOFILE_FIELDS: &[FieldSpec] = &[
-    FieldSpec {
-        key: ConfigKey::GofileToken,
-        label: "Account token",
-        placeholder: "Optional account token",
-        help: "Optional. Raises limits and unlocks folders.",
-        secret: true,
-    },
-    FieldSpec {
-        key: ConfigKey::GofileServer,
-        label: "Server",
-        placeholder: "Auto",
-        help: "Pin a server such as store4, or leave empty to choose automatically.",
-        secret: false,
-    },
-    FieldSpec {
-        key: ConfigKey::GofileLinkPassword,
-        label: "Download link password",
-        placeholder: "Folder password",
-        help: "Unlocks password-protected folders. A ?password= on a link takes precedence.",
-        secret: true,
-    },
-];
-
-static FILEDITCH_FIELDS: &[FieldSpec] = &[FieldSpec {
-    key: ConfigKey::FileditchToken,
-    label: "Login token",
-    placeholder: "Optional Fileditch login token",
-    help: "Optional. Uploads made with it are listed in your account.",
-    secret: true,
-}];
-
-static FILESTER_FIELDS: &[FieldSpec] = &[
-    FieldSpec {
-        key: ConfigKey::FilesterToken,
-        label: "Account token",
-        placeholder: "Optional account token",
-        help: "Optional. Used for authenticated API access.",
-        secret: true,
-    },
-    FieldSpec {
-        key: ConfigKey::FilesterLinkPassword,
-        label: "Download link password",
-        placeholder: "Folder password",
-        help: "Unlocks password-protected folders. A ?password= on a link takes precedence.",
-        secret: true,
-    },
-];
-
-static GOONBOX_FIELDS: &[FieldSpec] = &[
-    FieldSpec {
-        key: ConfigKey::GoonboxUsername,
-        label: "Username",
-        placeholder: "GoonBox username",
-        help: "Required for uploads.",
-        secret: false,
-    },
-    FieldSpec {
-        key: ConfigKey::GoonboxPassword,
-        label: "Password",
-        placeholder: "GoonBox password",
-        help: "Required for uploads. The captcha is solved automatically.",
-        secret: true,
-    },
-    FieldSpec {
-        key: ConfigKey::GoonboxToken,
-        label: "API key",
-        placeholder: "Optional read-only API key",
-        help: "Optional. Reads link-only albums and images for downloads.",
-        secret: true,
-    },
-];
-
-static PIXELDRAIN_FIELDS: &[FieldSpec] = &[FieldSpec {
-    key: ConfigKey::PixeldrainToken,
-    label: "API key",
-    placeholder: "Paste your Pixeldrain API key",
-    help: "Required for uploads. Create one on the Pixeldrain API keys page.",
-    secret: true,
-}];
-
-fn fields(id: UploaderId) -> &'static [FieldSpec] {
-    match id.name() {
-        "bunkr" => BUNKR_FIELDS,
-        "gofile" => GOFILE_FIELDS,
-        "fileditch" => FILEDITCH_FIELDS,
-        "filester" => FILESTER_FIELDS,
-        "goonbox" => GOONBOX_FIELDS,
-        "pixeldrain" => PIXELDRAIN_FIELDS,
-        _ => &[],
-    }
-}
 
 pub fn view(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
     let mut page = col()
@@ -724,20 +616,33 @@ fn service_detail(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
             .color(k.c.warning.fg)
     };
 
-    let specs = fields(id);
-    let authentication = if specs.is_empty() {
+    let credentials: Vec<&ServiceField> = id
+        .def()
+        .fields
+        .iter()
+        .filter(|spec| spec.role.is_credential())
+        .collect();
+    let options: Vec<&ServiceField> = id
+        .def()
+        .fields
+        .iter()
+        .filter(|spec| !spec.role.is_credential())
+        .collect();
+
+    let authentication = if credentials.is_empty() {
         text("This service needs no credentials.")
             .font(k.ty.ui)
             .color(k.c.text_muted)
     } else {
-        let mut items = Vec::new();
-        for spec in specs {
-            items.push(field(s, k, spec));
-        }
-        rows(items)
+        rows(
+            credentials
+                .into_iter()
+                .map(|spec| field(s, k, id, spec))
+                .collect(),
+        )
     };
 
-    col()
+    let mut detail = col()
         .key(format!("service-detail-{}", id.name()))
         .grow(1.0)
         .min_w(0.0)
@@ -763,17 +668,29 @@ fn service_detail(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
             "Authentication",
             "Credentials for this service. They are stored in config.toml.",
             authentication,
-        ))
-        .child(preprocessing(s, k, id, layer))
+        ));
+
+    if !options.is_empty() {
+        detail = detail.child(section(
+            k,
+            "Defaults",
+            "Optional defaults stored in config.toml. Commands can override the folder.",
+            rows(
+                options
+                    .into_iter()
+                    .map(|spec| field(s, k, id, spec))
+                    .collect(),
+            ),
+        ));
+    }
+
+    detail.child(preprocessing(s, k, id, layer))
 }
 
-fn field(s: &App, k: &Kit, spec: &'static FieldSpec) -> El {
-    let revealed = s.revealed.contains(&spec.key);
-    let edit = s
-        .edits
-        .get(&spec.key)
-        .expect("every config key has an editor");
-    let key = spec.key;
+fn field(s: &App, k: &Kit, id: UploaderId, spec: &'static ServiceField) -> El {
+    let key = ConfigKey::service(id.name(), spec.field);
+    let revealed = s.revealed.contains(&key);
+    let edit = s.edits.get(&key).expect("every config key has an editor");
 
     let mut input = TextInput::new(edit)
         .label(spec.label)
@@ -787,7 +704,7 @@ fn field(s: &App, k: &Kit, spec: &'static FieldSpec) -> El {
         })
         .on_change(move |s: &mut App, _| s.commit_field(key));
 
-    if spec.secret {
+    if spec.field.is_secret() {
         input = input.secure().revealed(revealed).trailing(
             IconButton::new(if revealed {
                 k.glyph.eye_off

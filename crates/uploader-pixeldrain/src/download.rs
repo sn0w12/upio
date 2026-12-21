@@ -20,15 +20,13 @@ use serde::Deserialize;
 use serde_json::Value;
 use tokio::sync::RwLock;
 
+use crate::{BASE_URL, FILE_API, LIST_API};
 use upio_core::download::{Downloader, ParsedUrl, RemoteFile, RemoteNode, ResourceKind};
 use upio_core::error::UpioError;
 use upio_core::http::map_reqwest_error;
 use upio_core::service::DownloadDef;
 use upio_core::types::UploaderEndpointConfig;
 
-const BASE_URL: &str = "https://pixeldrain.com";
-const FILE_API: &str = "https://pixeldrain.com/api/file";
-const LIST_API: &str = "https://pixeldrain.com/api/list";
 const PROXY_POOL_URL: &str = "https://pixeldrain-bypass.gamedrive.org/api/proxy.json";
 const USER_AGENT_VALUE: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) \
                                 AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 \
@@ -451,7 +449,6 @@ fn api_error(value: &Value, status_code: Option<u16>) -> UpioError {
 
 pub static PIXELDRAIN_DOWNLOAD: DownloadDef = DownloadDef {
     parse: parse_url,
-    credential: upio_core::Credential::OptionalToken,
     build,
 };
 

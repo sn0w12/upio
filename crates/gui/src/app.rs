@@ -6,7 +6,7 @@ use rune::{TextEdit, Tx};
 use serde::{Deserialize, Serialize};
 use upio::preprocess::tools::Tool;
 use upio::preprocess::{PreprocessConfig, PreprocessRule, PreprocessStrategy};
-use upio::registry::UploaderId;
+use upio::registry::{service_schemas, UploaderId};
 use upio_config::{Config, ConfigKey};
 
 use crate::theme::{kit, ThemeMode};
@@ -209,9 +209,9 @@ impl App {
             .copied()
             .unwrap_or(UploaderId::ALL[0]);
 
-        let edits = ConfigKey::ALL
-            .iter()
-            .map(|key| (*key, TextEdit::new(config.get_value(key))))
+        let edits = ConfigKey::all(&service_schemas())
+            .into_iter()
+            .map(|key| (key, TextEdit::new(config.get_value(&key))))
             .collect();
         let raw = TextEdit::new(config.to_toml().unwrap_or_default());
 
@@ -290,12 +290,7 @@ impl App {
     }
 
     pub fn service_enabled(&self, id: UploaderId) -> bool {
-        !self
-            .config
-            .global
-            .disabled_uploaders
-            .iter()
-            .any(|name| name == id.name())
+        upio_config::is_uploader_enabled(&self.config.global.disabled_uploaders, id.name())
     }
 
     pub fn service_ready(&self, id: UploaderId) -> bool {
@@ -315,24 +310,7 @@ impl App {
     }
 
     pub fn set_downloader_enabled(&mut self, id: UploaderId, enabled: bool) {
-        let mut disabled = self.config.global.disabled_downloaders.clone();
-        let name = id.name().to_string();
-        if enabled {
-            disabled.retain(|entry| entry != &name);
-        } else if !disabled.contains(&name) {
-            disabled.push(name);
-        }
-        disabled.retain(|entry| {
-            UploaderId::ALL
-                .iter()
-                .any(|known| known.name() == entry.as_str())
-        });
-        let ordered: Vec<String> = UploaderId::ALL
-            .iter()
-            .map(|known| known.name().to_string())
-            .filter(|name| disabled.contains(name))
-            .collect();
-        self.config.global.disabled_downloaders = ordered;
+        set_disabled(&mut self.config.global.disabled_downloaders, id, enabled);
         self.dirty = true;
     }
 
@@ -604,24 +582,7 @@ impl App {
                 return;
             }
         }
-        let mut disabled: Vec<String> = self.config.global.disabled_uploaders.clone();
-        let name = id.name().to_string();
-        if enabled {
-            disabled.retain(|entry| entry != &name);
-        } else if !disabled.contains(&name) {
-            disabled.push(name);
-        }
-        disabled.retain(|entry| {
-            UploaderId::ALL
-                .iter()
-                .any(|known| known.name() == entry.as_str())
-        });
-        let ordered: Vec<String> = UploaderId::ALL
-            .iter()
-            .map(|known| known.name().to_string())
-            .filter(|name| disabled.contains(name))
-            .collect();
-        self.config.global.disabled_uploaders = ordered;
+        set_disabled(&mut self.config.global.disabled_uploaders, id, enabled);
         self.dirty = true;
         self.sync_pending_outcomes();
         if !enabled {
@@ -808,9 +769,9 @@ impl App {
     }
 
     fn sync_edits(&mut self) {
-        for key in ConfigKey::ALL {
-            if let Some(edit) = self.edits.get_mut(key) {
-                edit.replace_text(self.config.get_value(key));
+        for key in ConfigKey::all(&service_schemas()) {
+            if let Some(edit) = self.edits.get_mut(&key) {
+                edit.replace_text(self.config.get_value(&key));
             }
         }
     }
@@ -856,17 +817,30 @@ fn set_strategy(preprocess: &mut PreprocessConfig, strategy: PreprocessStrategy,
     }
 }
 
+fn set_disabled(disabled: &mut Vec<String>, id: UploaderId, enabled: bool) {
+    disabled.retain(|entry| entry != id.name());
+    if !enabled {
+        disabled.push(id.name().to_string());
+    }
+    disabled.retain(|entry| {
+        UploaderId::ALL
+            .iter()
+            .any(|known| known.name() == entry.as_str())
+    });
+    let mut ordered: Vec<String> = UploaderId::ALL
+        .iter()
+        .map(|known| known.name().to_string())
+        .filter(|name| disabled.contains(name))
+        .collect();
+    ordered.dedup();
+    *disabled = ordered;
+}
+
 pub fn enabled_services(config: &Config) -> Vec<UploaderId> {
     UploaderId::ALL
         .iter()
         .copied()
-        .filter(|id| {
-            !config
-                .global
-                .disabled_uploaders
-                .iter()
-                .any(|name| name == id.name())
-        })
+        .filter(|id| upio_config::is_uploader_enabled(&config.global.disabled_uploaders, id.name()))
         .collect()
 }
 
@@ -878,14 +852,10 @@ pub fn active_services(config: &Config) -> Vec<UploaderId> {
 }
 
 pub fn missing_credential(config: &Config, id: UploaderId) -> Option<&'static str> {
-    let empty = |key: ConfigKey| config.get_value(&key).trim().is_empty();
-    match id.name() {
-        "bunkr" if empty(ConfigKey::BunkrToken) => Some("API token"),
-        "pixeldrain" if empty(ConfigKey::PixeldrainToken) => Some("API key"),
-        "goonbox" if empty(ConfigKey::GoonboxUsername) => Some("username"),
-        "goonbox" if empty(ConfigKey::GoonboxPassword) => Some("password"),
-        _ => None,
-    }
+    let endpoint = config.get_uploader_config(id.name());
+    id.def()
+        .missing_upload_credential(&endpoint)
+        .map(|field| field.label)
 }
 
 pub fn poll(app: &mut App, _clock: f64, _tx: &mut Tx) -> bool {

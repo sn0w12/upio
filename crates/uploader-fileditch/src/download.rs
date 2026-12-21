@@ -176,7 +176,6 @@ fn browser_error(error: impl std::fmt::Display) -> UpioError {
 
 pub static FILEDITCH_DOWNLOAD: DownloadDef = DownloadDef {
     parse: parse_url,
-    credential: upio_core::Credential::None,
     build,
 };
 

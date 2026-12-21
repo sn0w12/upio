@@ -14,14 +14,13 @@ use reqwest::{Client, Url};
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::login::{Credentials, Session};
+use crate::login::{Credentials, Session, BASE_URL};
 use upio_core::download::{Downloader, ParsedUrl, RemoteFile, RemoteNode, ResourceKind};
 use upio_core::error::UpioError;
 use upio_core::http::map_reqwest_error;
 use upio_core::service::DownloadDef;
 use upio_core::types::UploaderEndpointConfig;
 
-const BASE_URL: &str = "https://goonbox.cr";
 const API_BASE: &str = "https://goonbox.cr/api";
 const API_V1_BASE: &str = "https://goonbox.cr/api/v1";
 const USER_PAGE_SIZE: u32 = 100;
@@ -498,7 +497,6 @@ fn api_error(value: &Value, status_code: u16) -> UpioError {
 
 pub static GOONBOX_DOWNLOAD: DownloadDef = DownloadDef {
     parse: parse_url,
-    credential: upio_core::Credential::OptionalToken,
     build,
 };
 

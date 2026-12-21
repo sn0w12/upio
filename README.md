@@ -174,9 +174,13 @@ The CLI reads a TOML file at `<config-dir>/upio/config.toml`
 exact location. Point at an alternate file with `--config <path>` (available on
 every subcommand).
 
-Values can also come from environment variables prefixed with `UPIO_`, with `_`
-mapped to `.`, e.g. `UPIO_BUNKR_TOKEN` sets `bunkr.token`. Environment
-variables take precedence over the config file.
+Values can also come from environment variables prefixed with `UPIO_`: the
+rest of the name is the config key in upper snake case, so
+`UPIO_BUNKR_TOKEN` sets `bunkr.token` and
+`UPIO_GLOBAL_DOWNLOAD_OUTPUT_DIR` sets `global.download.output_dir`.
+Environment variables take precedence over the config file.
+
+<!-- BEGIN generated: service_config -->
 
 ```toml
 [global]
@@ -184,49 +188,47 @@ disabled_uploaders = []
 disabled_downloaders = []
 
 [global.download]
-output_dir = "."       # optional; defaults to the current directory
+output_dir = "."
 concurrency = 4
 resume = true
-on_conflict = "rename" # rename | skip | overwrite
+on_conflict = "rename"
 
-# Default preprocessing for every service. A [service.preprocess] table
-# replaces this configuration for that service.
 [preprocess]
 enabled = false
 
-# [[preprocess.rules]]
-# strategy = "normalize_name"
-
 [bunkr]
-token = "."
-folder_id = "."
+token = "" # Required for uploads. Create one in your Bunkr account settings.
+folder_id = "" # Default album for uploads. Commands can target another album with --folder-id or --folder-name. Optional.
 
 [gofile]
-token = "." # optional; anonymous uploads work without it
-folder_id = "."
-server = "store4" # optional; auto-selected when unset
-link_password = "." # optional; unlocks password-protected folders
+token = "" # Optional. Raises limits and unlocks folders.
+server = "" # Pin a server such as store4, or leave empty to choose automatically. Optional.
+link_password = "" # Unlocks password-protected folders. A ?password= on a link takes precedence.
+folder_id = "" # Default folder for uploads. Commands can target another folder with --folder-id or --folder-name. Optional.
 
 [fileditch]
-token = "." # optional; uploads with it are listed in your account
+token = "" # Optional. Uploads made with it are listed in your account.
 
 [filester]
-token = "."
-folder_id = "."
-link_password = "." # optional; unlocks password-protected folders
+token = "" # Optional. Used for authenticated API access.
+link_password = "" # Unlocks password-protected folders. A ?password= on a link takes precedence.
+folder_id = "" # Default folder for uploads. Commands can target another folder with --folder-id or --folder-name. Optional.
 
 [goonbox]
-token = "." # optional; read-only API key for link-only downloads
-username = "." # required for uploads
-password = "." # required for uploads; masked in output like a token
-folder_id = "." # an album's encoded_id
+username = "" # Required for uploads.
+password = "" # Required for uploads. The captcha is solved automatically.
+token = "" # Optional. Reads link-only albums and images for downloads.
+folder_id = "" # Default album for uploads. Commands can target another album with --folder-id or --folder-name. Optional.
 
 [pixeldrain]
-token = "." # required; see the API keys page
-folder_id = "." # a list's id
-
-# Per-service preprocessing; see docs/preprocessing.md.
+token = "" # Required for uploads. Create one on the Pixeldrain API keys page.
+folder_id = "" # Default list for uploads. Commands can target another list with --folder-id or --folder-name. Optional.
 ```
+
+<!-- END generated: service_config -->
+
+Per-service preprocessing uses `[service.preprocess]`; see
+[docs/preprocessing.md](docs/preprocessing.md).
 
 Unknown keys in `disabled_uploaders` or `disabled_downloaders` are inert; only
 exact canonical service names disable anything. The two lists are independent,

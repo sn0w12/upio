@@ -1,8 +1,8 @@
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use futures::StreamExt;
-use upio::http::UploadProgress;
+use upio::http::{Throttle, UploadProgress};
 use upio::pipeline;
 use upio::registry::{self, UploaderId};
 use upio_config::Config;
@@ -103,36 +103,21 @@ async fn upload_one(
         return;
     };
 
-    let mut endpoint = config.endpoint_for(id.name());
-    if let Some(fid) = folder_id {
-        endpoint.folder_id = Some(fid.clone());
-    }
-
-    let uploader = match registry::build_uploader(id, &endpoint) {
-        Ok(uploader) => uploader,
+    let prepared = match registry::prepare_uploader(
+        id,
+        config.endpoint_for(id.name()),
+        folder_id.as_deref(),
+        folder_name.as_deref(),
+    )
+    .await
+    {
+        Ok(prepared) => prepared,
         Err(error) => {
             replace_with_notice(&handle, index, error.to_string());
             return;
         }
     };
-
-    if let Some(fname) = folder_name {
-        match uploader.get_or_create_folder(fname, &endpoint).await {
-            Ok(Some(fid)) => endpoint.folder_id = Some(fid),
-            Ok(None) => {
-                replace_with_notice(
-                    &handle,
-                    index,
-                    format!("folder '{fname}' not found for '{name}'"),
-                );
-                return;
-            }
-            Err(error) => {
-                replace_with_notice(&handle, index, format!("folder lookup: {error}"));
-                return;
-            }
-        }
-    }
+    let registry::PreparedUploader { uploader, endpoint } = prepared;
 
     let concurrency = batch_size.unwrap_or(1).max(1);
     let jobs = files
@@ -183,15 +168,10 @@ async fn upload_one(
 
 fn progress_handle(handle: &Handle<UploadView>, index: usize, file_index: usize) -> UploadProgress {
     let handle = Handle::clone(handle);
-    let last = Arc::new(Mutex::new(Instant::now() - Duration::from_secs(1)));
+    let throttle = Arc::new(Throttle::new(Duration::from_millis(80)));
     UploadProgress::new(move |transferred, total| {
-        let now = Instant::now();
-        {
-            let mut last = last.lock().unwrap_or_else(|poison| poison.into_inner());
-            if now.duration_since(*last) < Duration::from_millis(80) {
-                return;
-            }
-            *last = now;
+        if !throttle.ready() {
+            return;
         }
         handle.update(|view| {
             let item = &mut view.uploaders[index].items[file_index];

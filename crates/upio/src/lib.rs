@@ -19,15 +19,30 @@ pub mod registry;
 
 pub use upio_core::*;
 
-#[cfg(feature = "bunkr")]
-pub use uploader_bunkr::*;
-#[cfg(feature = "fileditch")]
-pub use uploader_fileditch::*;
-#[cfg(feature = "filester")]
-pub use uploader_filester::*;
-#[cfg(feature = "gofile")]
-pub use uploader_gofile::*;
-#[cfg(feature = "goonbox")]
-pub use uploader_goonbox::*;
-#[cfg(feature = "pixeldrain")]
-pub use uploader_pixeldrain::*;
+macro_rules! declare_uploaders {
+    ($($feature:literal => $krate:ident :: $service:ident),* $(,)?) => {
+        $(
+            #[cfg(feature = $feature)]
+            pub use $krate::*;
+        )*
+
+        impl registry::UploaderId {
+            /// Every compiled-in uploader in a stable order.
+            pub const ALL: &'static [Self] = &[
+                $(
+                    #[cfg(feature = $feature)]
+                    registry::UploaderId::new(&$krate::$service),
+                )*
+            ];
+        }
+    };
+}
+
+declare_uploaders!(
+    "bunkr" => uploader_bunkr::BUNKR_SERVICE,
+    "gofile" => uploader_gofile::GOFILE_SERVICE,
+    "fileditch" => uploader_fileditch::FILEDITCH_SERVICE,
+    "filester" => uploader_filester::FILESTER_SERVICE,
+    "goonbox" => uploader_goonbox::GOONBOX_SERVICE,
+    "pixeldrain" => uploader_pixeldrain::PIXELDRAIN_SERVICE,
+);

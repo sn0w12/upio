@@ -1,16 +1,19 @@
+use std::collections::BTreeMap;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use upio_core::download::ConflictPolicy;
-use upio_core::{PreprocessConfig, UploaderEndpointConfig};
+use upio_core::{EndpointField, PreprocessConfig, UploaderEndpointConfig};
 
 use crate::key::ConfigKey;
 use crate::ConfigError;
 
 /// The on-disk configuration model.
 ///
-/// All fields default via serde, so partially-populated files parse cleanly.
+/// Service sections are stored by their canonical service name, so the config
+/// crate does not need to know which services exist. All fields default via
+/// serde, so partially-populated files parse cleanly.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Config {
     #[serde(default)]
@@ -19,18 +22,8 @@ pub struct Config {
     /// table replaces this configuration for that service.
     #[serde(default, skip_serializing_if = "is_default_preprocess")]
     pub preprocess: PreprocessConfig,
-    #[serde(default)]
-    pub bunkr: Option<UploaderEndpointConfig>,
-    #[serde(default)]
-    pub gofile: Option<UploaderEndpointConfig>,
-    #[serde(default)]
-    pub fileditch: Option<UploaderEndpointConfig>,
-    #[serde(default)]
-    pub filester: Option<UploaderEndpointConfig>,
-    #[serde(default)]
-    pub goonbox: Option<UploaderEndpointConfig>,
-    #[serde(default)]
-    pub pixeldrain: Option<UploaderEndpointConfig>,
+    #[serde(flatten)]
+    pub services: BTreeMap<String, UploaderEndpointConfig>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -116,7 +109,7 @@ impl Config {
     /// Serialize this config to a file atomically: the bytes are written to a
     /// sibling temp file, flushed, and then renamed over `path`. A reader
     /// therefore sees either the previous complete file or the new complete
-    /// file — never a truncated one.
+    /// file, never a truncated one.
     pub fn to_file(&self, path: &Path) -> Result<(), ConfigError> {
         let contents = self.to_toml()?;
         write_atomic(path, contents.as_bytes())
@@ -126,9 +119,12 @@ impl Config {
     ///
     /// ```
     /// use upio_config::{Config, ConfigKey};
+    /// use upio_core::EndpointField;
     ///
     /// let mut config = Config::default();
-    /// config.set_value(&ConfigKey::BunkrToken, "abc").unwrap();
+    /// config
+    ///     .set_value(&ConfigKey::service("bunkr", EndpointField::Token), "abc")
+    ///     .unwrap();
     /// let toml = config.to_toml().unwrap();
     /// assert!(toml.contains("token"));
     /// ```
@@ -147,31 +143,24 @@ impl Config {
         Ok(toml::from_str(&content)?)
     }
 
+    pub fn service(&self, name: &str) -> Option<&UploaderEndpointConfig> {
+        self.services.get(name)
+    }
+
+    pub fn service_mut(&mut self, name: &str) -> &mut UploaderEndpointConfig {
+        self.services.entry(name.to_string()).or_default()
+    }
+
     /// The endpoint config for a service name (`bunkr`, `gofile`, ...).
     pub fn get_uploader_config(&self, name: &str) -> UploaderEndpointConfig {
-        match name {
-            "bunkr" => self.bunkr.clone().unwrap_or_default(),
-            "gofile" => self.gofile.clone().unwrap_or_default(),
-            "fileditch" => self.fileditch.clone().unwrap_or_default(),
-            "filester" => self.filester.clone().unwrap_or_default(),
-            "goonbox" => self.goonbox.clone().unwrap_or_default(),
-            "pixeldrain" => self.pixeldrain.clone().unwrap_or_default(),
-            _ => UploaderEndpointConfig::default(),
-        }
+        self.services.get(name).cloned().unwrap_or_default()
     }
 
     /// The service's own `[service.preprocess]` table, when present.
     pub fn preprocess_override(&self, name: &str) -> Option<&PreprocessConfig> {
-        match name {
-            "bunkr" => self.bunkr.as_ref(),
-            "gofile" => self.gofile.as_ref(),
-            "fileditch" => self.fileditch.as_ref(),
-            "filester" => self.filester.as_ref(),
-            "goonbox" => self.goonbox.as_ref(),
-            "pixeldrain" => self.pixeldrain.as_ref(),
-            _ => None,
-        }
-        .and_then(|endpoint| endpoint.preprocess.as_ref())
+        self.services
+            .get(name)
+            .and_then(|endpoint| endpoint.preprocess.as_ref())
     }
 
     /// Effective preprocessing for a service: its override when set,
@@ -194,42 +183,46 @@ impl Config {
     /// rules on first edit.
     pub fn preprocess_mut(&mut self, name: &str) -> Option<&mut PreprocessConfig> {
         let global = self.preprocess.clone();
-        let endpoint = match name {
-            "bunkr" => self.bunkr.get_or_insert_with(Default::default),
-            "gofile" => self.gofile.get_or_insert_with(Default::default),
-            "fileditch" => self.fileditch.get_or_insert_with(Default::default),
-            "filester" => self.filester.get_or_insert_with(Default::default),
-            "goonbox" => self.goonbox.get_or_insert_with(Default::default),
-            "pixeldrain" => self.pixeldrain.get_or_insert_with(Default::default),
-            _ => return None,
-        };
+        let endpoint = self.services.entry(name.to_string()).or_default();
         Some(endpoint.preprocess.get_or_insert(global))
     }
 
     /// Drop a service's preprocessing override, making it inherit the global
     /// rules again. Returns whether an override was present.
     pub fn clear_preprocess_override(&mut self, name: &str) -> bool {
-        match name {
-            "bunkr" => self.bunkr.as_mut(),
-            "gofile" => self.gofile.as_mut(),
-            "fileditch" => self.fileditch.as_mut(),
-            "filester" => self.filester.as_mut(),
-            "goonbox" => self.goonbox.as_mut(),
-            "pixeldrain" => self.pixeldrain.as_mut(),
-            _ => None,
+        self.services
+            .get_mut(name)
+            .and_then(|endpoint| endpoint.preprocess.take())
+            .is_some()
+    }
+
+    /// A copy with every secret endpoint field replaced by `[REDACTED]`.
+    pub fn redacted(&self) -> Self {
+        let mut redacted = self.clone();
+        for endpoint in redacted.services.values_mut() {
+            for field in EndpointField::ALL {
+                if field.is_secret() && field.get(endpoint).is_some() {
+                    field.set(endpoint, Some("[REDACTED]".to_string()));
+                }
+            }
         }
-        .and_then(|endpoint| endpoint.preprocess.take())
-        .is_some()
+        redacted
     }
 
     /// Read a value by [`ConfigKey`].
     ///
     /// ```
     /// use upio_config::{Config, ConfigKey};
+    /// use upio_core::EndpointField;
     ///
     /// let mut config = Config::default();
-    /// config.set_value(&ConfigKey::BunkrToken, "abc").unwrap();
-    /// assert_eq!(config.get_value(&ConfigKey::BunkrToken), "abc");
+    /// config
+    ///     .set_value(&ConfigKey::service("bunkr", EndpointField::Token), "abc")
+    ///     .unwrap();
+    /// assert_eq!(
+    ///     config.get_value(&ConfigKey::service("bunkr", EndpointField::Token)),
+    ///     "abc"
+    /// );
     /// ```
     pub fn get_value(&self, key: &ConfigKey) -> String {
         key.get(self)
@@ -239,12 +232,14 @@ impl Config {
     ///
     /// ```
     /// use upio_config::{Config, ConfigKey};
+    /// use upio_core::EndpointField;
     ///
     /// let mut config = Config::default();
-    /// config.set_value(&ConfigKey::GofileServer, "store4").unwrap();
-    /// assert_eq!(config.gofile.as_ref().unwrap().server.as_deref(), Some("store4"));
-    /// config.set_value(&ConfigKey::GofileServer, "none").unwrap();
-    /// assert_eq!(config.gofile.as_ref().unwrap().server, None);
+    /// let key = ConfigKey::service("gofile", EndpointField::Server);
+    /// config.set_value(&key, "store4").unwrap();
+    /// assert_eq!(config.get_value(&key), "store4");
+    /// config.set_value(&key, "none").unwrap();
+    /// assert_eq!(config.get_value(&key), "");
     /// ```
     pub fn set_value(&mut self, key: &ConfigKey, value: &str) -> Result<(), ConfigError> {
         key.set(self, value)
@@ -254,7 +249,7 @@ impl Config {
 /// Atomically replace `path`'s contents with `contents`: the bytes are
 /// written to a sibling temp file, flushed, and then renamed over the
 /// destination. A reader therefore sees either the previous complete file or
-/// the new complete file — never a truncated one.
+/// the new complete file, never a truncated one.
 pub fn write_atomic(path: &Path, contents: &[u8]) -> Result<(), ConfigError> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;

@@ -14,16 +14,9 @@ use std::path::{Path, PathBuf};
 fn generated_tables_match_code() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
 
-    assert_synced(
-        &root.join("README.md"),
-        &["services"],
-        "README services table",
-    );
-    assert_synced(
-        &root.join("docs/preprocessing.md"),
-        &["strategies"],
-        "preprocessing strategy table",
-    );
+    for (relative, blocks) in upio::docs::TARGETS {
+        assert_synced(&root.join(relative), blocks, relative);
+    }
 }
 
 fn assert_synced(path: &Path, blocks: &[&str], label: &str) {

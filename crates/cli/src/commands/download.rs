@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::{bail, Result};
@@ -8,13 +8,38 @@ use anyhow::{bail, Result};
 use upio::download::{
     self, BoxedDownloader, ConflictPolicy, DownloadObserver, DownloadOptions, DownloadProgress,
 };
+use upio::http::Throttle;
 use upio::registry::{self, UploaderId};
 use upio::UploaderEndpointConfig;
-use upio_config::{is_downloader_enabled, Config, Settings};
+use upio_config::{is_downloader_enabled, Config};
 
+use super::{load_config, resolve_concurrency};
 use crate::cli::DownloadArgs;
 use crate::live::Live;
 use crate::output::{self, DownloadBatch, DownloadView, Item, Outcome, Phase};
+
+pub(crate) fn download_options(
+    config: &Config,
+    output: Option<PathBuf>,
+    flat: bool,
+    no_resume: bool,
+    on_conflict: Option<&str>,
+) -> Result<DownloadOptions> {
+    let on_conflict = match on_conflict {
+        Some(value) => value
+            .parse::<ConflictPolicy>()
+            .map_err(anyhow::Error::msg)?,
+        None => config.global.download.on_conflict,
+    };
+    Ok(DownloadOptions {
+        output_dir: output
+            .or_else(|| config.global.download.output_dir.clone())
+            .unwrap_or_else(|| PathBuf::from(".")),
+        flat,
+        resume: !no_resume && config.global.download.resume,
+        on_conflict,
+    })
+}
 
 pub(crate) struct ServiceDownloader {
     pub(crate) downloader: BoxedDownloader,
@@ -43,33 +68,15 @@ pub async fn run(args: DownloadArgs, config_path: Option<&Path>) -> Result<()> {
         bail!("No URLs to download");
     }
 
-    let settings = Settings::load_from_or_default(config_path)?;
-    let config = settings.extract()?;
-
-    let concurrency = args
-        .concurrency
-        .unwrap_or(config.global.download.concurrency);
-    if concurrency == 0 {
-        bail!("concurrency must be at least 1");
-    }
-
-    let on_conflict = match args.on_conflict.as_deref() {
-        Some(value) => value
-            .parse::<ConflictPolicy>()
-            .map_err(anyhow::Error::msg)?,
-        None => config.global.download.on_conflict,
-    };
-
-    let options = DownloadOptions {
-        output_dir: args
-            .output
-            .clone()
-            .or_else(|| config.global.download.output_dir.clone())
-            .unwrap_or_else(|| PathBuf::from(".")),
-        flat: args.flat,
-        resume: !args.no_resume && config.global.download.resume,
-        on_conflict,
-    };
+    let config = load_config(config_path)?;
+    let concurrency = resolve_concurrency(args.concurrency, &config)?;
+    let options = download_options(
+        &config,
+        args.output.clone(),
+        args.flat,
+        args.no_resume,
+        args.on_conflict.as_deref(),
+    )?;
 
     let mut services: HashMap<&'static str, ServiceDownloader> = HashMap::new();
     let mut batches = Vec::with_capacity(args.urls.len());
@@ -228,15 +235,10 @@ fn progress_callback(
     live: crate::live::Handle<DownloadView>,
     index: Arc<HashMap<PathBuf, usize>>,
 ) -> DownloadProgress {
-    let last = Arc::new(Mutex::new(Instant::now() - Duration::from_secs(1)));
+    let throttle = Arc::new(Throttle::new(Duration::from_millis(80)));
     DownloadProgress::new(move |destination, transferred, total| {
-        let now = Instant::now();
-        {
-            let mut last = last.lock().unwrap_or_else(|poison| poison.into_inner());
-            if now.duration_since(*last) < Duration::from_millis(80) {
-                return;
-            }
-            *last = now;
+        if !throttle.ready() {
+            return;
         }
         let Some(item_index) = index_of(&index, destination) else {
             return;

@@ -1,18 +1,20 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::{bail, Result};
 use futures::StreamExt;
 use tempfile::TempDir;
 
-use upio::download::{self, DownloadOptions, DownloadPlan, DownloadProgress, PlannedFile};
+use upio::download::{self, DownloadPlan, DownloadProgress, PlannedFile};
+use upio::http::Throttle;
 use upio::registry::UploaderId;
-use upio_config::{is_downloader_enabled, Config, Settings};
+use upio_config::{is_downloader_enabled, Config};
 
+use super::{load_config, resolve_concurrency};
 use crate::cli::{MirrorArgs, UploadArgs};
-use crate::commands::download::{build_service, short_label, ServiceDownloader};
+use crate::commands::download::{build_service, download_options, short_label, ServiceDownloader};
 use crate::live::{Handle, Live};
 use crate::output::{self, DownloadBatch, DownloadView, Item, Outcome, Phase};
 use crate::upload::upload_to_uploaders;
@@ -23,23 +25,16 @@ pub async fn run(args: MirrorArgs, config_path: Option<&Path>) -> Result<()> {
         bail!("No URLs to download");
     }
 
-    let settings = Settings::load_from_or_default(config_path)?;
-    let config = settings.extract()?;
-
-    let concurrency = args
-        .concurrency
-        .unwrap_or(config.global.download.concurrency);
-    if concurrency == 0 {
-        bail!("concurrency must be at least 1");
-    }
-
+    let config = load_config(config_path)?;
+    let concurrency = resolve_concurrency(args.concurrency, &config)?;
     let staging = Staging::new(&args, &config)?;
-    let options = DownloadOptions {
-        output_dir: staging.path.clone(),
-        flat: false,
-        resume: !args.no_resume && config.global.download.resume,
-        on_conflict: config.global.download.on_conflict,
-    };
+    let options = download_options(
+        &config,
+        Some(staging.path.clone()),
+        false,
+        args.no_resume,
+        None,
+    )?;
 
     let batches = args
         .urls
@@ -242,15 +237,10 @@ async fn download_job(
     let (batch, item) = (job.batch, job.item);
 
     let progress_handle = handle.clone();
-    let last = Arc::new(Mutex::new(Instant::now() - Duration::from_secs(1)));
+    let throttle = Arc::new(Throttle::new(Duration::from_millis(80)));
     let progress = DownloadProgress::new(move |_destination, transferred, total| {
-        let now = Instant::now();
-        {
-            let mut last = last.lock().unwrap_or_else(|poison| poison.into_inner());
-            if now.duration_since(*last) < Duration::from_millis(80) {
-                return;
-            }
-            *last = now;
+        if !throttle.ready() {
+            return;
         }
         progress_handle.update(|view| {
             let item = &mut view.batches[batch].items[item];

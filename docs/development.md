@@ -47,11 +47,29 @@ cargo run -p upio-cli -- demo download --files 8
 
 The subcommand is compiled out of release builds.
 
+## Adding a provider
+
+A provider is self-contained in `crates/uploader-<name>`:
+
+1. Implement `Uploader` and expose the service's metadata, config fields, and
+   constructor as a `ServiceDef` static. `ServiceDef::fields` is the single
+   source of truth for config keys, labels, help text, secret masking, GUI
+   fields, required upload credentials, and folder support. Do not add
+   service-specific branches to the CLI, GUI, or config crates.
+2. Add the optional dependency and feature to `crates/upio/Cargo.toml`, and
+   make sure its `download` feature forwards to the provider with
+   `uploader-<name>?/download`.
+3. Add one line to the `declare_uploaders!` list in `crates/upio/src/lib.rs`.
+   That line registers the service, exports its types, and builds
+   `UploaderId::ALL`.
+4. Run `just docs` to regenerate the README config reference and services
+   table.
+
 ## Generated documentation
 
-The services table in the README and the strategies table in
-`docs/preprocessing.md` are generated from the code. After adding a service or
-preprocessing strategy, regenerate them:
+The services table and config reference in the README and the strategies table
+in `docs/preprocessing.md` are generated from the code. After adding a service
+or preprocessing strategy, regenerate them:
 
 ```sh
 cargo run -p upio --example readme --all-features

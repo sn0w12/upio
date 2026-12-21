@@ -18,14 +18,13 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use tokio::sync::RwLock;
 
+use crate::{ACCOUNTS_URL, CONTENT_URL};
 use upio_core::download::{Downloader, ParsedUrl, RemoteFile, RemoteNode, ResourceKind};
 use upio_core::error::UpioError;
 use upio_core::http::map_reqwest_error;
 use upio_core::service::DownloadDef;
 use upio_core::types::UploaderEndpointConfig;
 
-const ACCOUNTS_URL: &str = "https://api.gofile.io/accounts";
-const CONTENT_URL: &str = "https://api.gofile.io/contents";
 const WEBSITE_ORIGIN: &str = "https://gofile.io";
 const WT_SCRIPT_URL: &str = "https://gofile.io/js/wt.obf.js";
 const USER_AGENT_VALUE: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) \
@@ -854,7 +853,6 @@ fn api_error(status: &str) -> UpioError {
 
 pub static GOFILE_DOWNLOAD: DownloadDef = DownloadDef {
     parse: parse_url,
-    credential: upio_core::Credential::OptionalToken,
     build,
 };
 

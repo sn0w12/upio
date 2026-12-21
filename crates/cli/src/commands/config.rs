@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{bail, Result};
 
 use upio::preprocess::PreprocessConfig;
-use upio::registry::UploaderId;
+use upio::registry::{service_schemas, UploaderId};
 use upio_config::{Config, ConfigKey};
 
 use crate::cli::ConfigAction;
@@ -87,32 +87,34 @@ fn print_summary(config: &Config, config_path: Option<&Path>, show_secrets: bool
 
 fn summary_lines(config: &Config, path: &Path, show_secrets: bool, screen: Screen) -> Vec<String> {
     let mut lines = vec![header(path, screen), String::new()];
+    let keys = ConfigKey::all(&service_schemas());
 
-    let key_width = ConfigKey::ALL
+    let key_width = keys
         .iter()
         .map(|key| style::visible_width(&format!("    {}", key.as_str())))
         .max()
         .unwrap_or(0);
 
-    let mut section = "";
+    let mut section = String::new();
     let defaults = Config::default();
     let mut set = 0;
-    for &key in ConfigKey::ALL {
+    for &key in &keys {
         let value = config.get_value(&key);
         if !value.is_empty() && value != defaults.get_value(&key) {
             set += 1;
         }
 
-        let prefix = key.as_str().split('.').next().unwrap_or_default();
+        let label = key.as_str();
+        let prefix = label.split('.').next().unwrap_or_default();
         if prefix != section {
             if !section.is_empty() {
                 lines.push(String::new());
             }
-            section = prefix;
+            section = prefix.to_string();
         }
 
         lines.push(value_row(
-            &format!("    {}", key.as_str()),
+            &format!("    {label}"),
             key_width,
             display_value(key, &value, show_secrets),
             screen,
@@ -124,9 +126,9 @@ fn summary_lines(config: &Config, path: &Path, show_secrets: bool, screen: Scree
     lines.push(String::new());
     lines.push(format!("  {}", style::rule(screen.width.saturating_sub(4))));
 
-    let mut footer = format!("{set} of {} config keys set", ConfigKey::ALL.len());
+    let mut footer = format!("{set} of {} config keys set", keys.len());
     if !show_secrets
-        && ConfigKey::ALL
+        && keys
             .iter()
             .any(|key| key.is_secret() && !config.get_value(key).is_empty())
     {
@@ -314,39 +316,17 @@ fn raw_toml(config: &Config, show_secrets: bool) -> Result<String> {
 
 /// Serialized TOML with every credential replaced, so the output still parses.
 fn masked_toml(config: &Config) -> Result<String> {
-    let mut masked = config.clone();
-    for endpoint in [
-        masked.bunkr.as_mut(),
-        masked.gofile.as_mut(),
-        masked.fileditch.as_mut(),
-        masked.filester.as_mut(),
-        masked.goonbox.as_mut(),
-        masked.pixeldrain.as_mut(),
-    ]
-    .into_iter()
-    .flatten()
-    {
-        for field in [
-            &mut endpoint.token,
-            &mut endpoint.password,
-            &mut endpoint.link_password,
-        ] {
-            if field.is_some() {
-                *field = Some("[REDACTED]".to_string());
-            }
-        }
-    }
-    Ok(masked.to_toml()?)
+    Ok(config.redacted().to_toml()?)
 }
 
 fn parse_key(input: &str) -> Result<ConfigKey> {
-    if let Ok(key) = input.parse::<ConfigKey>() {
+    let schemas = service_schemas();
+    if let Ok(key) = ConfigKey::parse(input, &schemas) {
         return Ok(key);
     }
-    let suggestion = ConfigKey::ALL
-        .iter()
-        .copied()
-        .map(|key| (distance(input, key.as_str()), key))
+    let suggestion = ConfigKey::all(&schemas)
+        .into_iter()
+        .map(|key| (distance(input, &key.as_str()), key))
         .filter(|(distance, _)| *distance <= 3)
         .min_by_key(|(distance, _)| *distance)
         .map(|(_, key)| key);
@@ -402,6 +382,7 @@ fn save_config(config: &Config, config_path: Option<&Path>) -> Result<()> {
 mod tests {
     use super::*;
     use upio::preprocess::{PreprocessRule, PreprocessStrategy};
+    use upio::EndpointField;
     use upio_config::UploaderEndpointConfig;
 
     fn screen() -> Screen {
@@ -412,8 +393,10 @@ mod tests {
     }
 
     fn with_preprocess() -> Config {
-        Config {
-            bunkr: Some(UploaderEndpointConfig {
+        let mut config = Config::default();
+        config.services.insert(
+            "bunkr".to_string(),
+            UploaderEndpointConfig {
                 preprocess: Some(PreprocessConfig {
                     enabled: true,
                     rules: ["normalize_name", "split_video"]
@@ -422,16 +405,19 @@ mod tests {
                         .collect(),
                 }),
                 ..Default::default()
-            }),
-            ..Config::default()
-        }
+            },
+        );
+        config
     }
 
     #[test]
     fn summary_masks_secrets_by_default() {
         let mut config = Config::default();
         config
-            .set_value(&ConfigKey::PixeldrainToken, "pd-secret")
+            .set_value(
+                &ConfigKey::service("pixeldrain", EndpointField::Token),
+                "pd-secret",
+            )
             .unwrap();
         let text =
             summary_lines(&config, Path::new("/tmp/config.toml"), false, screen()).join("\n");
@@ -445,7 +431,10 @@ mod tests {
     fn summary_can_show_secrets() {
         let mut config = Config::default();
         config
-            .set_value(&ConfigKey::PixeldrainToken, "pd-secret")
+            .set_value(
+                &ConfigKey::service("pixeldrain", EndpointField::Token),
+                "pd-secret",
+            )
             .unwrap();
         let text = summary_lines(&config, Path::new("/tmp/config.toml"), true, screen()).join("\n");
         assert!(text.contains("pd-secret"));
@@ -463,7 +452,10 @@ mod tests {
         .join("\n");
         assert!(text.contains("(unset)"));
         assert!(text.contains("(none)"));
-        assert!(text.contains(&format!("0 of {} config keys set", ConfigKey::ALL.len())));
+        assert!(text.contains(&format!(
+            "0 of {} config keys set",
+            ConfigKey::all(&service_schemas()).len()
+        )));
     }
 
     #[test]
@@ -534,13 +526,22 @@ mod tests {
     fn masked_toml_hides_every_credential() {
         let mut config = Config::default();
         config
-            .set_value(&ConfigKey::PixeldrainToken, "pd-secret")
+            .set_value(
+                &ConfigKey::service("pixeldrain", EndpointField::Token),
+                "pd-secret",
+            )
             .unwrap();
         config
-            .set_value(&ConfigKey::GoonboxPassword, "goon-secret")
+            .set_value(
+                &ConfigKey::service("goonbox", EndpointField::Password),
+                "goon-secret",
+            )
             .unwrap();
         config
-            .set_value(&ConfigKey::FileditchToken, "fd-secret")
+            .set_value(
+                &ConfigKey::service("fileditch", EndpointField::Token),
+                "fd-secret",
+            )
             .unwrap();
         let toml = masked_toml(&config).unwrap();
         assert!(!toml.contains("pd-secret"));
@@ -556,7 +557,10 @@ mod tests {
             error,
             "unknown config key 'bunkr.tokn', did you mean 'bunkr.token'?"
         );
-        assert_eq!(parse_key("bunkr.token").unwrap(), ConfigKey::BunkrToken);
+        assert_eq!(
+            parse_key("bunkr.token").unwrap(),
+            ConfigKey::service("bunkr", EndpointField::Token)
+        );
     }
 
     #[test]

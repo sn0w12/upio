@@ -3,14 +3,13 @@ use std::path::Path;
 use anyhow::Result;
 
 use upio::registry::UploaderId;
-use upio_config::Settings;
 
+use super::load_config;
 use crate::output;
 
 /// Run the `list` command: show services and what they accept.
 pub fn run(config_path: Option<&Path>) -> Result<()> {
-    let settings = Settings::load_from_or_default(config_path)?;
-    let config = settings.extract()?;
+    let config = load_config(config_path)?;
     let disabled = config.global.disabled_uploaders;
 
     let rows = UploaderId::ALL

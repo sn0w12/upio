@@ -8,7 +8,8 @@
 
 use crate::preprocess::tools::Tool;
 use crate::preprocess::{RuleTrigger, STRATEGIES};
-use crate::registry::{Credential, UploaderId};
+use crate::registry::UploaderId;
+use crate::service::{AuthRequirement, FieldRole, ServiceField};
 use crate::UploaderCapabilities;
 
 type Render = fn() -> String;
@@ -16,6 +17,14 @@ type Render = fn() -> String;
 const BLOCKS: &[(&str, Render)] = &[
     ("services", services_table),
     ("strategies", strategies_table),
+    ("service_config", service_config_reference),
+];
+
+/// Files synced by the docs command, relative to the repository root, with the
+/// generated blocks each file owns.
+pub const TARGETS: &[(&str, &[&str])] = &[
+    ("README.md", &["services", "service_config"]),
+    ("docs/preprocessing.md", &["strategies"]),
 ];
 
 const OPTIONAL_TOKEN_NOTE: &str = "\\* Optional. Anonymous uploads work without auth, however \
@@ -56,7 +65,8 @@ impl std::error::Error for DocsError {}
 /// Returns an error when a block's markers are missing, since that block would
 /// otherwise silently go stale.
 pub fn sync(text: &str) -> Result<String, DocsError> {
-    sync_blocks(text, &["services", "strategies"])
+    let blocks = BLOCKS.iter().map(|(name, _)| *name).collect::<Vec<_>>();
+    sync_blocks(text, &blocks)
 }
 
 /// Replace the named generated blocks in `text`.
@@ -82,19 +92,19 @@ pub fn services_table() -> String {
         .iter()
         .map(|id| {
             let def = id.def();
-            let auth = match def.credential {
-                Credential::Token | Credential::Account => "Yes",
-                Credential::OptionalToken => {
+            let auth = match def.auth_requirement() {
+                AuthRequirement::Required => "Yes",
+                AuthRequirement::Optional => {
                     has_optional_token = true;
                     "Optional\\*"
                 }
-                Credential::None => "No",
+                AuthRequirement::None => "No",
             };
 
             vec![
                 def.display_name.to_string(),
                 auth.to_string(),
-                yes_no(def.supports_folders),
+                yes_no(def.supports_folders()),
                 yes_no(def.download.is_some()),
                 capabilities_label(id.capabilities()),
             ]
@@ -141,6 +151,50 @@ pub fn strategies_table() -> String {
         &["#", "Strategy", "Trigger", "What it does", "Requirements"],
         &rows,
     )
+}
+
+fn service_config_reference() -> String {
+    let mut out = String::from(
+        "```toml\n\
+         [global]\n\
+         disabled_uploaders = []\n\
+         disabled_downloaders = []\n\n\
+         [global.download]\n\
+         output_dir = \".\"\n\
+         concurrency = 4\n\
+         resume = true\n\
+         on_conflict = \"rename\"\n\n\
+         [preprocess]\n\
+         enabled = false",
+    );
+
+    for id in UploaderId::ALL {
+        let def = id.def();
+        if def.fields.is_empty() {
+            continue;
+        }
+        out.push_str("\n\n[");
+        out.push_str(def.name);
+        out.push(']');
+        for field in def.fields {
+            out.push('\n');
+            out.push_str(field.field.key());
+            out.push_str(" = \"\" # ");
+            out.push_str(&field_comment(field));
+        }
+    }
+
+    out.push_str("\n```");
+    out
+}
+
+fn field_comment(field: &ServiceField) -> String {
+    match field.role {
+        FieldRole::UploadRequired | FieldRole::UploadOptional | FieldRole::Download => {
+            field.help.to_string()
+        }
+        FieldRole::Folder | FieldRole::Setting => format!("{} Optional.", field.help),
+    }
 }
 
 fn replace_block(text: &str, block: &str, content: &str, eol: &str) -> Result<String, DocsError> {
@@ -290,6 +344,10 @@ Middle
 stale
 <!-- END generated: strategies -->
 
+<!-- BEGIN generated: service_config -->
+stale
+<!-- END generated: service_config -->
+
 Outro
 ";
 
@@ -300,6 +358,7 @@ Outro
         assert!(!synced.contains("stale"));
         assert!(synced.contains(&services_table()));
         assert!(synced.contains(&strategies_table()));
+        assert!(synced.contains(&service_config_reference()));
         assert!(synced.starts_with("Intro"));
         assert!(synced.ends_with("Outro\n"));
     }
@@ -358,7 +417,7 @@ Outro
         let table = services_table();
         let has_optional = UploaderId::ALL
             .iter()
-            .any(|id| id.def().credential == Credential::OptionalToken);
+            .any(|id| id.def().auth_requirement() == AuthRequirement::Optional);
 
         assert_eq!(table.contains(OPTIONAL_TOKEN_NOTE), has_optional);
     }

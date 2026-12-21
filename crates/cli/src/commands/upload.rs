@@ -2,11 +2,11 @@ use std::path::Path;
 
 use anyhow::{bail, Result};
 
+use super::load_config;
 use crate::cli::UploadArgs;
 use crate::input::collect_files;
 use crate::output;
 use crate::upload::upload_to_uploaders;
-use upio_config::Settings;
 
 /// Run the `upload` command: collect files, load settings, and upload.
 pub async fn run(args: UploadArgs, config_path: Option<&Path>) -> Result<()> {
@@ -15,8 +15,7 @@ pub async fn run(args: UploadArgs, config_path: Option<&Path>) -> Result<()> {
         bail!("No files to upload");
     }
 
-    let settings = Settings::load_from_or_default(config_path)?;
-    let config = settings.extract()?;
+    let config = load_config(config_path)?;
 
     let results = upload_to_uploaders(&files, &config, &args).await?;
     output::print_upload(&results);
