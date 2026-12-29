@@ -152,6 +152,18 @@ fn parse_upload_response(json: Value, status_code: u16) -> Result<UploadResult, 
             status_code: Some(status_code),
         })?;
 
+    let preview = thumb
+        .clone()
+        .or_else(|| medium.clone())
+        .or_else(|| original.clone())
+        .or_else(|| embed.and_then(|embed| non_empty(embed.direct.clone())));
+    let bbcode = embed
+        .and_then(|embed| non_empty(embed.bbcode.clone()))
+        .unwrap_or_else(|| match preview {
+            Some(url) => format!("[url={canonical}][img]{url}[/img][/url]"),
+            None => format!("[url={canonical}]{canonical}[/url]"),
+        });
+
     let mut extras = Vec::new();
     push_link(&mut extras, &canonical, ORIGINAL, original);
     push_link(&mut extras, &canonical, MEDIUM, medium);
@@ -175,8 +187,8 @@ fn parse_upload_response(json: Value, status_code: u16) -> Result<UploadResult, 
             THUMBNAIL,
             non_empty(embed.thumb.clone()),
         );
-        push_text(&mut extras, BBCODE, embed.bbcode.clone());
     }
+    push_text(&mut extras, BBCODE, Some(bbcode));
     if let Some(image) = image {
         push_text(
             &mut extras,
@@ -640,6 +652,10 @@ mod tests {
                 UploadExtra::url(ORIGINAL, "https://cdn.test/original.png"),
                 UploadExtra::url(MEDIUM, "https://cdn.test/medium.png"),
                 UploadExtra::url(THUMBNAIL, "https://cdn.test/thumb.png"),
+                UploadExtra::text(
+                    BBCODE,
+                    "[url=https://goonbox.cr/img/abc123][img]https://cdn.test/thumb.png[/img][/url]"
+                ),
                 UploadExtra::text(WIDTH, "1080"),
                 UploadExtra::text(HEIGHT, "1920"),
             ]
