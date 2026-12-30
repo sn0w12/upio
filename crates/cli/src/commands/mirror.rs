@@ -12,11 +12,15 @@ use upio::http::Throttle;
 use upio::registry::UploaderId;
 use upio_config::{is_downloader_enabled, Config};
 
+use upio_ui::{
+    Component, DownloadReport, DownloadView, Group, Handle, Item, Live, MirrorReport, Outcome,
+    Phase,
+};
+
 use super::{load_config, resolve_concurrency};
 use crate::cli::{MirrorArgs, UploadArgs};
 use crate::commands::download::{build_service, download_options, short_label, ServiceDownloader};
-use crate::live::{Handle, Live};
-use crate::output::{self, DownloadBatch, DownloadView, Item, Outcome, Phase};
+use crate::output;
 use crate::upload::upload_to_uploaders;
 
 /// Run the `mirror` command: download each share, then upload all of its files.
@@ -40,13 +44,13 @@ pub async fn run(args: MirrorArgs, config_path: Option<&Path>) -> Result<()> {
         .urls
         .iter()
         .map(|url| match UploaderId::from_url(url) {
-            Some(id) => DownloadBatch::resolving(short_label(id.def().display_name, url)),
-            None => DownloadBatch::resolving(short_label("unknown", url)),
+            Some(id) => Group::resolving(short_label(id.def().display_name, url)),
+            None => Group::resolving(short_label("unknown", url)),
         })
         .collect::<Vec<_>>();
 
     let live = Live::start(DownloadView { batches }, |view, screen| {
-        output::download_lines(&view.batches, screen, true)
+        DownloadReport::live(&view.batches).render(screen)
     });
 
     let mut services: HashMap<&'static str, ServiceDownloader> = HashMap::new();
@@ -113,7 +117,7 @@ pub async fn run(args: MirrorArgs, config_path: Option<&Path>) -> Result<()> {
     if shares.is_empty() {
         let view = live.view();
         live.finish();
-        output::print_mirror(&view.batches, &[]);
+        MirrorReport::new(&view.batches, &[]).print();
         bail!("no files were downloaded");
     }
 
@@ -178,7 +182,7 @@ pub async fn run(args: MirrorArgs, config_path: Option<&Path>) -> Result<()> {
         }
     }
     if files.is_empty() {
-        output::print_mirror(&batches, &[]);
+        MirrorReport::new(&batches, &[]).print();
         bail!("no files were downloaded");
     }
 
@@ -194,11 +198,11 @@ pub async fn run(args: MirrorArgs, config_path: Option<&Path>) -> Result<()> {
     let upload_results = match upload_to_uploaders(&files, &config, &upload_args).await {
         Ok(results) => results,
         Err(error) => {
-            output::print_mirror(&batches, &[]);
+            MirrorReport::new(&batches, &[]).print();
             return Err(error);
         }
     };
-    output::print_mirror(&batches, &upload_results);
+    MirrorReport::new(&batches, &upload_results).print();
 
     let upload_failed = upload_results
         .iter()

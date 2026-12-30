@@ -1,0 +1,14 @@
+[package]
+name = "upio-ui"
+description = "Terminal UI components for upio and other CLI tools"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+terminal_size = { workspace = true }
+unicode-width = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true }

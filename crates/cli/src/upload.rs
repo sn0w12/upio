@@ -7,9 +7,10 @@ use upio::pipeline;
 use upio::registry::{self, UploaderId};
 use upio_config::Config;
 
+use upio_ui::{Component, Group, Handle, Live, Outcome, Phase, UploadReport, UploadView};
+
 use crate::cli::UploadArgs;
-use crate::live::{Handle, Live};
-use crate::output::{self, Outcome, Phase, UploadView, UploaderResult};
+use crate::output;
 
 /// Upload files to every requested uploader concurrently, then report per
 /// uploader. Repeated `-u` names collapse to one run; disabled services are
@@ -18,7 +19,7 @@ pub async fn upload_to_uploaders(
     files: &[String],
     config: &Config,
     args: &UploadArgs,
-) -> anyhow::Result<Vec<UploaderResult>> {
+) -> anyhow::Result<Vec<Group>> {
     // Preserve input order while collapsing repeated `-u` names.
     let mut requested: Vec<String> = Vec::new();
     for name in &args.uploaders {
@@ -32,9 +33,9 @@ pub async fn upload_to_uploaders(
     for name in &requested {
         if upio_config::is_uploader_enabled(&config.global.disabled_uploaders, name) {
             runnable.push((uploaders.len(), name.clone()));
-            uploaders.push(UploaderResult::running(name.clone(), files));
+            uploaders.push(Group::running(name.clone(), files));
         } else {
-            uploaders.push(UploaderResult::notice(name.clone(), "disabled uploader"));
+            uploaders.push(Group::notice(name.clone(), "disabled uploader"));
         }
     }
 
@@ -43,7 +44,7 @@ pub async fn upload_to_uploaders(
     }
 
     let live = Live::start(UploadView { uploaders }, |view, screen| {
-        output::upload_lines(&view.uploaders, screen, true)
+        UploadReport::live(&view.uploaders).render(screen)
     });
 
     let config = Arc::new(config.clone());
@@ -185,7 +186,7 @@ fn progress_handle(handle: &Handle<UploadView>, index: usize, file_index: usize)
 
 fn replace_with_notice(handle: &Handle<UploadView>, index: usize, message: String) {
     handle.update(|view| {
-        let mut result = UploaderResult::notice(view.uploaders[index].name.clone(), message);
+        let mut result = Group::notice(view.uploaders[index].title.clone(), message);
         result.started = view.uploaders[index].started;
         view.uploaders[index] = result;
     });

@@ -1,9 +1,7 @@
 mod cli;
 mod commands;
 mod input;
-mod live;
 mod output;
-mod style;
 mod upload;
 
 use clap::{CommandFactory, Parser};
@@ -12,7 +10,7 @@ use cli::{Cli, Commands};
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    style::init();
+    upio_ui::style::init();
     let cli = Cli::parse();
     let config_path = cli.config.as_deref();
 

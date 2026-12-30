@@ -15,8 +15,8 @@ use upio_config::{is_downloader_enabled, Config};
 
 use super::{load_config, resolve_concurrency};
 use crate::cli::DownloadArgs;
-use crate::live::Live;
-use crate::output::{self, DownloadBatch, DownloadView, Item, Outcome, Phase};
+use crate::output;
+use upio_ui::{Component, DownloadReport, DownloadView, Group, Handle, Item, Live, Outcome, Phase};
 
 pub(crate) fn download_options(
     config: &Config,
@@ -83,7 +83,7 @@ pub async fn run(args: DownloadArgs, config_path: Option<&Path>) -> Result<()> {
 
     for url in &args.urls {
         let Some(id) = UploaderId::from_url(url) else {
-            batches.push(DownloadBatch::failed(
+            batches.push(Group::failed(
                 short_label("unknown", url),
                 "no downloader supports this URL",
             ));
@@ -92,7 +92,7 @@ pub async fn run(args: DownloadArgs, config_path: Option<&Path>) -> Result<()> {
         let label = short_label(id.def().display_name, url);
 
         if !is_downloader_enabled(&config.global.disabled_downloaders, id.name()) {
-            batches.push(DownloadBatch::failed(label, "disabled downloader"));
+            batches.push(Group::failed(label, "disabled downloader"));
             continue;
         }
 
@@ -102,7 +102,7 @@ pub async fn run(args: DownloadArgs, config_path: Option<&Path>) -> Result<()> {
                     services.insert(id.name(), service);
                 }
                 Err(error) => {
-                    batches.push(DownloadBatch::failed(label, error.to_string()));
+                    batches.push(Group::failed(label, error.to_string()));
                     continue;
                 }
             }
@@ -115,7 +115,7 @@ pub async fn run(args: DownloadArgs, config_path: Option<&Path>) -> Result<()> {
             .push(download_service(label, url, service, &options, concurrency, args.dry_run).await);
     }
 
-    output::print_download(&batches);
+    DownloadReport::new(&batches).print();
 
     let failed = batches
         .iter()
@@ -135,12 +135,12 @@ pub(crate) async fn download_service(
     options: &DownloadOptions,
     concurrency: usize,
     dry_run: bool,
-) -> DownloadBatch {
+) -> Group {
     let live = Live::start(
         DownloadView {
-            batches: vec![DownloadBatch::resolving(label.clone())],
+            batches: vec![Group::resolving(label.clone())],
         },
-        |view, screen| output::download_lines(&view.batches, screen, true),
+        |view, screen| DownloadReport::live(&view.batches).render(screen),
     );
 
     let node = match service.downloader.resolve(url, &service.endpoint).await {
@@ -212,7 +212,7 @@ pub(crate) async fn download_service(
     take_batch(live)
 }
 
-fn failed(live: Live<DownloadView>, message: String) -> DownloadBatch {
+fn failed(live: Live<DownloadView>, message: String) -> Group {
     live.update(|view| {
         let batch = &mut view.batches[0];
         batch.phase = Phase::Failed;
@@ -221,7 +221,7 @@ fn failed(live: Live<DownloadView>, message: String) -> DownloadBatch {
     take_batch(live)
 }
 
-fn take_batch(live: Live<DownloadView>) -> DownloadBatch {
+fn take_batch(live: Live<DownloadView>) -> Group {
     let mut view = live.view();
     live.finish();
     view.batches.remove(0)
@@ -232,7 +232,7 @@ fn index_of(index: &HashMap<PathBuf, usize>, destination: &Path) -> Option<usize
 }
 
 fn progress_callback(
-    live: crate::live::Handle<DownloadView>,
+    live: Handle<DownloadView>,
     index: Arc<HashMap<PathBuf, usize>>,
 ) -> DownloadProgress {
     let throttle = Arc::new(Throttle::new(Duration::from_millis(80)));
@@ -253,10 +253,7 @@ fn progress_callback(
     })
 }
 
-fn observer(
-    live: crate::live::Handle<DownloadView>,
-    index: Arc<HashMap<PathBuf, usize>>,
-) -> DownloadObserver {
+fn observer(live: Handle<DownloadView>, index: Arc<HashMap<PathBuf, usize>>) -> DownloadObserver {
     let started_handle = live.clone();
     let started_index = Arc::clone(&index);
     let finished_handle = live;

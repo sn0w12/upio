@@ -16,6 +16,7 @@ bin-dir = "{ bin }{ binary-ext }"
 [dependencies]
 upio = { workspace = true, features = ["download"] }
 upio-config = { workspace = true }
+upio-ui = { workspace = true }
 anyhow = { workspace = true }
 clap = { workspace = true }
 futures = { workspace = true }

@@ -6,8 +6,10 @@ use upio::preprocess::PreprocessConfig;
 use upio::registry::{service_schemas, UploaderId};
 use upio_config::{Config, ConfigKey};
 
+use upio_ui::style::{self, Screen};
+use upio_ui::{Column, Component, Detail, Entry, Header, Marker, Rule, Section, Summary, Tone};
+
 use crate::cli::ConfigAction;
-use crate::style::{self, Screen, Tone};
 
 /// Run the `config` command: get, set, or print the config path.
 pub fn run(action: ConfigAction, config_path: Option<&Path>) -> Result<()> {
@@ -36,12 +38,12 @@ fn get(config_path: Option<&Path>, key: Option<String>, show_secrets: bool) -> R
     let key = parse_key(&key)?;
     let value = config.get_value(&key);
     if style::interactive() {
-        let (text, tone) = display_value(key, &value, show_secrets);
-        println!(
-            "  {} = {}",
-            style::paint(key.as_str(), Tone::Muted),
-            style::paint(text, tone)
-        );
+        ValueReport {
+            key,
+            value: &value,
+            show_secrets,
+        }
+        .print();
     } else {
         println!("{}", raw_value(key, &value, show_secrets));
     }
@@ -55,49 +57,119 @@ fn set(config_path: Option<&Path>, key: &str, value: &str) -> Result<()> {
     save_config(&config, config_path)?;
 
     let cleared = value.is_empty() || value == "none";
-    let (glyph, glyph_tone, shown, value_tone) = if cleared {
-        ("[-]", Tone::Muted, "(cleared)".to_string(), Tone::Muted)
+    let (shown, tone) = if cleared {
+        ("(cleared)".to_string(), Tone::Muted)
     } else {
-        let (text, tone) = display_value(key, value, false);
-        ("[V]", Tone::Good, text, tone)
+        display_value(key, value, false)
     };
-
-    println!(
-        "  {} {} = {}",
-        style::paint(glyph, glyph_tone),
-        style::paint(key.as_str(), Tone::Plain),
-        style::paint(shown, value_tone)
-    );
-    println!(
-        "      {}",
-        style::paint(
-            format!("saved to {}", path_of(config_path).display()),
-            Tone::Muted
-        )
-    );
+    SetReport {
+        key,
+        shown,
+        tone,
+        cleared,
+        path: path_of(config_path),
+    }
+    .print();
     Ok(())
 }
 
+struct ValueReport<'a> {
+    key: ConfigKey,
+    value: &'a str,
+    show_secrets: bool,
+}
+
+impl Component for ValueReport<'_> {
+    fn render(&self, screen: Screen) -> Vec<String> {
+        let (text, tone) = display_value(self.key, self.value, self.show_secrets);
+        let label = self.key.as_str();
+        let width = value_width(screen, style::visible_width(&label));
+        let mut lines = Header::new("config", &label).render(screen);
+        lines.push(String::new());
+        let entry = value_entry(&label, text, tone, width);
+        lines.extend(Section::new("config", Tone::Accent, "", vec![entry]).render(screen));
+        lines
+    }
+}
+
+struct SetReport {
+    key: ConfigKey,
+    shown: String,
+    tone: Tone,
+    cleared: bool,
+    path: PathBuf,
+}
+
+impl Component for SetReport {
+    fn render(&self, screen: Screen) -> Vec<String> {
+        let label = self.key.as_str();
+        let width = value_width(screen, style::visible_width(&label));
+        let marker = if self.cleared {
+            Marker::new("[-]", Tone::Muted)
+        } else {
+            marker_for(self.tone)
+        };
+        let entry = Entry::item(
+            marker,
+            &label,
+            Tone::Plain,
+            false,
+            vec![Column::left(self.shown.clone(), width, self.tone)],
+            Some(Detail::new(
+                format!("saved to {}", self.path.display()),
+                Tone::Muted,
+            )),
+            false,
+        )
+        .compact();
+        let mut lines = Header::new("config", "set").render(screen);
+        lines.push(String::new());
+        lines.extend(Section::new("config", Tone::Accent, "", vec![entry]).render(screen));
+        lines
+    }
+}
+
 fn print_summary(config: &Config, config_path: Option<&Path>, show_secrets: bool) {
-    let screen = style::screen();
-    for line in summary_lines(config, &path_of(config_path), show_secrets, screen) {
-        println!("{}", line.trim_end());
+    ConfigReport {
+        config,
+        path: &path_of(config_path),
+        show_secrets,
+    }
+    .print();
+}
+
+struct ConfigReport<'a> {
+    config: &'a Config,
+    path: &'a Path,
+    show_secrets: bool,
+}
+
+impl Component for ConfigReport<'_> {
+    fn render(&self, screen: Screen) -> Vec<String> {
+        summary_lines(self.config, self.path, self.show_secrets, screen)
     }
 }
 
 fn summary_lines(config: &Config, path: &Path, show_secrets: bool, screen: Screen) -> Vec<String> {
-    let mut lines = vec![header(path, screen), String::new()];
     let keys = ConfigKey::all(&service_schemas());
-
-    let key_width = keys
+    let max_label = keys
         .iter()
-        .map(|key| style::visible_width(&format!("    {}", key.as_str())))
+        .map(|key| style::visible_width(&key.as_str()))
         .max()
         .unwrap_or(0);
+    let width = value_width(screen, max_label);
 
-    let mut section = String::new();
+    let mut lines = Header::new("config", "")
+        .right_tail(path.display().to_string(), Tone::Muted)
+        .render(screen);
+    lines.push(String::new());
+
     let defaults = Config::default();
     let mut set = 0;
+    let mut sections = Vec::new();
+    let mut section_name = String::new();
+    let mut entries = Vec::new();
+
     for &key in &keys {
         let value = config.get_value(&key);
         if !value.is_empty() && value != defaults.get_value(&key) {
@@ -106,129 +178,149 @@ fn summary_lines(config: &Config, path: &Path, show_secrets: bool, screen: Scree
 
         let label = key.as_str();
         let prefix = label.split('.').next().unwrap_or_default();
-        if prefix != section {
-            if !section.is_empty() {
-                lines.push(String::new());
+        if prefix != section_name {
+            if !section_name.is_empty() {
+                sections.push(Section::new(
+                    std::mem::take(&mut section_name),
+                    Tone::Accent,
+                    "",
+                    std::mem::take(&mut entries),
+                ));
             }
-            section = prefix.to_string();
+            section_name = prefix.to_string();
         }
 
-        lines.push(value_row(
-            &format!("    {label}"),
-            key_width,
-            display_value(key, &value, show_secrets),
-            screen,
+        let (text, tone) = display_value(key, &value, show_secrets);
+        entries.push(value_entry(
+            &style::pad_right(&label, max_label),
+            text,
+            tone,
+            width,
         ));
     }
+    if !section_name.is_empty() {
+        sections.push(Section::new(section_name, Tone::Accent, "", entries));
+    }
 
-    lines.extend(preprocess_lines(config, screen));
+    for section in &sections {
+        lines.extend(section.render(screen));
+    }
+    let preprocess_width = screen.width.saturating_sub(28).max(7);
+    lines.extend(
+        Section::new(
+            "preprocess",
+            Tone::Accent,
+            "",
+            preprocess_entries(config, preprocess_width),
+        )
+        .render(screen),
+    );
 
-    lines.push(String::new());
-    lines.push(format!("  {}", style::rule(screen.width.saturating_sub(4))));
+    lines.extend(Rule.render(screen));
 
-    let mut footer = format!("{set} of {} config keys set", keys.len());
+    let mut parts = vec![style::paint(
+        format!("{set} of {} config keys set", keys.len()),
+        Tone::Muted,
+    )];
     if !show_secrets
         && keys
             .iter()
             .any(|key| key.is_secret() && !config.get_value(key).is_empty())
     {
-        footer.push_str(", secrets masked");
+        parts.push(style::paint("secrets masked", Tone::Muted));
     }
-    lines.push(format!("  {}", style::paint(footer, Tone::Muted)));
+    lines.extend(Summary::new(parts).render(screen));
     lines
 }
 
-fn preprocess_lines(config: &Config, screen: Screen) -> Vec<String> {
-    let name_width = UploaderId::ALL
-        .iter()
-        .map(|id| style::visible_width(id.name()))
-        .chain(std::iter::once(style::visible_width("global")))
-        .max()
-        .unwrap_or(0);
-    let strategy_width = 16;
-
-    let mut lines = vec![
-        String::new(),
-        format!("  {}", style::paint("preprocess", Tone::Strong)),
-    ];
-
-    push_preprocess(
-        &mut lines,
-        "global",
-        &config.preprocess,
-        false,
-        name_width,
-        strategy_width,
-        screen,
-    );
+fn preprocess_entries(config: &Config, width: usize) -> Vec<Entry> {
+    const LABEL_WIDTH: usize = 16;
+    let pad = |label: &str| style::pad_right(label, LABEL_WIDTH);
+    let mut entries = Vec::new();
+    let (state, tone) = preprocess_state(&config.preprocess);
+    entries.push(value_entry(&pad("global"), state, tone, width));
+    for rule in &config.preprocess.rules {
+        entries.push(rule_entry(
+            rule,
+            config.preprocess.enabled,
+            width,
+            LABEL_WIDTH,
+        ));
+    }
 
     for id in UploaderId::ALL {
         match config.preprocess_override(id.name()) {
-            Some(preprocess) => push_preprocess(
-                &mut lines,
-                id.name(),
-                preprocess,
-                true,
-                name_width,
-                strategy_width,
-                screen,
-            ),
-            None => lines.push(format!(
-                "    {}{}",
-                style::pad_right(&style::paint(id.name(), Tone::Muted), name_width + 2),
-                style::paint("inherits global", Tone::Muted)
+            Some(preprocess) => {
+                let (state, tone) = preprocess_state(preprocess);
+                entries.push(value_entry(
+                    &pad(id.name()),
+                    format!("override: {state}"),
+                    tone,
+                    width,
+                ));
+                for rule in &preprocess.rules {
+                    entries.push(rule_entry(rule, preprocess.enabled, width, LABEL_WIDTH));
+                }
+            }
+            None => entries.push(value_entry(
+                &pad(id.name()),
+                "inherits global".to_string(),
+                Tone::Muted,
+                width,
             )),
         }
     }
-
-    lines
+    entries
 }
 
-#[allow(clippy::too_many_arguments)]
-fn push_preprocess(
-    lines: &mut Vec<String>,
-    label: &str,
-    preprocess: &PreprocessConfig,
-    overridden: bool,
-    name_width: usize,
-    strategy_width: usize,
-    screen: Screen,
-) {
-    let (state, tone) = preprocess_state(preprocess);
-    let state = if overridden {
-        format!("override: {state}")
-    } else {
-        state
-    };
-    let room = screen.width.saturating_sub(6 + name_width).max(1);
-    let state = style::truncate(&state, room);
-    lines.push(format!(
-        "    {}{}",
-        style::pad_right(&style::paint(label, Tone::Plain), name_width + 2),
-        style::paint(state, tone)
-    ));
+fn rule_entry(
+    rule: &upio::preprocess::PreprocessRule,
+    enabled: bool,
+    width: usize,
+    label_width: usize,
+) -> Entry {
+    let tone = if enabled { Tone::Plain } else { Tone::Muted };
+    Entry::item(
+        Marker::new("[·]", Tone::Muted),
+        style::pad_right(rule.strategy.def().id, label_width),
+        tone,
+        false,
+        vec![Column::left(params_text(&rule.params), width, Tone::Muted)],
+        None,
+        false,
+    )
+    .compact()
+}
 
-    let rule_tone = if preprocess.enabled {
-        Tone::Plain
-    } else {
+fn value_entry(label: &str, text: String, tone: Tone, width: usize) -> Entry {
+    let label_tone = if tone == Tone::Muted {
         Tone::Muted
+    } else {
+        Tone::Plain
     };
-    for rule in &preprocess.rules {
-        let params = params_text(&rule.params);
-        let room = screen.width.saturating_sub(6 + strategy_width).max(1);
-        let params = style::truncate(&params, room);
-        let mut line = format!(
-            "      {}",
-            style::pad_right(
-                &style::paint(rule.strategy.def().id, rule_tone),
-                strategy_width
-            )
-        );
-        if !params.is_empty() {
-            line.push_str(&style::paint(params, Tone::Muted));
-        }
-        lines.push(line);
+    Entry::item(
+        marker_for(tone),
+        label,
+        label_tone,
+        false,
+        vec![Column::left(text, width, tone)],
+        None,
+        false,
+    )
+    .compact()
+}
+
+fn marker_for(tone: Tone) -> Marker {
+    match tone {
+        Tone::Warn => Marker::new("[!]", Tone::Warn),
+        Tone::Bad => Marker::new("[×]", Tone::Bad),
+        Tone::Muted => Marker::new("[-]", Tone::Muted),
+        _ => Marker::new("[√]", Tone::Good),
     }
+}
+
+fn value_width(screen: Screen, label_width: usize) -> usize {
+    screen.width.saturating_sub(label_width + 13).clamp(7, 40)
 }
 
 fn preprocess_state(preprocess: &PreprocessConfig) -> (String, Tone) {
@@ -257,31 +349,6 @@ fn params_text(params: &serde_json::Value) -> String {
         .map(|(key, value)| format!("{key}={value}"))
         .collect::<Vec<_>>()
         .join(", ")
-}
-
-fn header(path: &Path, screen: Screen) -> String {
-    let left = format!(
-        "  {} {}",
-        style::paint("upio", Tone::Strong),
-        style::paint("config", Tone::Plain)
-    );
-    let room = screen
-        .width
-        .saturating_sub(style::visible_width(&left) + 2)
-        .max(1);
-    let path = style::paint(
-        style::truncate_tail(&path.display().to_string(), room),
-        Tone::Muted,
-    );
-    style::spread(left, path, screen.width)
-}
-
-fn value_row(label: &str, label_width: usize, value: (String, Tone), screen: Screen) -> String {
-    let label_width = label_width.min(screen.width.saturating_sub(8)).max(1);
-    let label = style::pad_right(&style::truncate(label, label_width), label_width + 2);
-    let room = screen.width.saturating_sub(label_width + 2).max(1);
-    let text = style::truncate(&value.0, room);
-    format!("{}{}", label, style::paint(text, value.1))
 }
 
 fn display_value(key: ConfigKey, value: &str, show_secrets: bool) -> (String, Tone) {

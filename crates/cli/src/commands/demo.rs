@@ -5,11 +5,12 @@ use std::time::{Duration, Instant};
 use anyhow::Result;
 use futures::StreamExt;
 
-use crate::cli::DemoAction;
-use crate::live::{Handle, Live};
-use crate::output::{
-    self, DownloadBatch, DownloadView, Item, Outcome, Phase, UploadView, UploaderResult,
+use upio_ui::{
+    Component, DownloadReport, DownloadView, Group, Handle, Item, Live, MirrorReport, Outcome,
+    Phase, UploadReport, UploadView,
 };
+
+use crate::cli::DemoAction;
 
 const STEPS: u64 = 10;
 const SHARES: [&str; 2] = ["pixeldrain: /u/demo123", "gofile: /d/demo456"];
@@ -40,11 +41,11 @@ pub async fn run(action: DemoAction) -> Result<()> {
     match action {
         DemoAction::Upload { files } => {
             let uploads = play_upload(upload_catalog(files)).await?;
-            output::print_upload(&uploads);
+            UploadReport::new(&uploads).print();
         }
         DemoAction::Download { files } => {
             let batches = play_download(files, 2).await?;
-            output::print_download(&batches);
+            DownloadReport::new(&batches).print();
         }
         DemoAction::Mirror { files } => {
             let batches = play_download(files, 1).await?;
@@ -56,7 +57,7 @@ pub async fn run(action: DemoAction) -> Result<()> {
                 .map(|item| (item.detail.clone(), item.bytes))
                 .collect();
             let uploads = play_upload(files).await?;
-            output::print_mirror(&[batch], &uploads);
+            MirrorReport::new(std::slice::from_ref(&batch), &uploads).print();
         }
     }
     Ok(())
@@ -70,7 +71,7 @@ fn upload_catalog(count: usize) -> Vec<(String, u64)> {
         .collect()
 }
 
-async fn play_upload(files: Vec<(String, u64)>) -> Result<Vec<UploaderResult>> {
+async fn play_upload(files: Vec<(String, u64)>) -> Result<Vec<Group>> {
     let names = files
         .iter()
         .map(|(name, _)| name.clone())
@@ -79,12 +80,12 @@ async fn play_upload(files: Vec<(String, u64)>) -> Result<Vec<UploaderResult>> {
     let live = Live::start(
         UploadView {
             uploaders: vec![
-                UploaderResult::running("bunkr", &names),
-                UploaderResult::running("gofile", &names),
-                UploaderResult::notice("filester", "disabled uploader"),
+                Group::running("bunkr", &names),
+                Group::running("gofile", &names),
+                Group::notice("filester", "disabled uploader"),
             ],
         },
-        |view, screen| output::upload_lines(&view.uploaders, screen, true),
+        |view, screen| UploadReport::live(&view.uploaders).render(screen),
     );
     let handle = live.handle();
 
@@ -117,7 +118,7 @@ async fn play_upload(files: Vec<(String, u64)>) -> Result<Vec<UploaderResult>> {
     Ok(view.uploaders)
 }
 
-async fn play_download(count: usize, shares: usize) -> Result<Vec<DownloadBatch>> {
+async fn play_download(count: usize, shares: usize) -> Result<Vec<Group>> {
     let shares = shares.clamp(1, SHARES.len());
     let count = count.clamp(shares, DOWNLOAD_FILES.len());
     let base = count / shares;
@@ -149,13 +150,13 @@ async fn play_download(count: usize, shares: usize) -> Result<Vec<DownloadBatch>
             }
         }
 
-        batches.push(DownloadBatch::resolving(*label));
+        batches.push(Group::resolving(*label));
         plans.push((batch, items, jobs));
         start = end;
     }
 
     let live = Live::start(DownloadView { batches }, |view, screen| {
-        output::download_lines(&view.batches, screen, true)
+        DownloadReport::live(&view.batches).render(screen)
     });
     let handle = live.handle();
 

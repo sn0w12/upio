@@ -10,6 +10,7 @@ members = [
     "crates/uploader-goonbox",
     "crates/uploader-pixeldrain",
     "crates/upio",
+    "crates/ui",
     "crates/config",
     "crates/cli",
     "crates/gui",
@@ -82,6 +83,7 @@ upio = { path = "crates/upio" }
 upio-core = { path = "crates/core" }
 upio-browser = { path = "crates/browser" }
 upio-config = { path = "crates/config" }
+upio-ui = { path = "crates/ui" }
 uploader-bunkr = { path = "crates/uploader-bunkr" }
 uploader-gofile = { path = "crates/uploader-gofile" }
 uploader-fileditch = { path = "crates/uploader-fileditch" }
