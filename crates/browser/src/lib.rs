@@ -49,7 +49,7 @@ pub fn profile_dir() -> std::io::Result<PathBuf> {
 
 /// One running Chrome instance with its first page prepared.
 pub struct BrowserSession {
-    _browser: Browser,
+    browser: Browser,
     #[cfg(windows)]
     _hidden: Option<HiddenChrome>,
     _guard: tokio::sync::MutexGuard<'static, ()>,
@@ -92,13 +92,17 @@ impl BrowserSession {
         let (browser, chaser) = prepare_session(browser, handler).await?;
 
         Ok(Self {
-            _browser: browser,
+            browser,
             #[cfg(windows)]
             _hidden: hidden,
             _guard: guard,
             chaser,
             profile,
         })
+    }
+
+    pub fn browser(&self) -> &Browser {
+        &self.browser
     }
 
     pub fn chaser(&self) -> &ChaserPage {
